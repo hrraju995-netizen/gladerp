@@ -34,7 +34,7 @@
     "2026_12_10_000100_create_general_ledger_and_supplier_payments.php": "529f6df68b4fab30b9bf7d6772d355d128300b5d6b2b3008b420a61404727a4d",
     "2026_12_11_000000_add_journal_workflow_and_period_locks.php": "32f7d78862e77c2a048956f2432fa0f396ecc157350d565c041aa8d493745880",
     "2026_12_12_000000_create_sales_invoices_and_customer_receipts.php": "c7dc0adb0f51ea559586327536f815bdc5746a44fc0c60b4bf92b5590a0dace2",
-    "2026_12_13_000000_create_stock_transfers.php": "3280222b9c71fe4064a2f687dd49ebc0ad04e833393d6728de3be54dc67d8255",
+    "2026_12_13_000000_create_stock_transfers.php": "22b0b1c7ee8f88be6a2438e4917247f8995aa41f81e218b1968e849275ffded2",
     "2026_12_14_000000_create_trade_returns.php": "31a8a2c5da791e0598b9c8f6b28fa0d712b5d9195d27762071eb91eca79afaf2",
     "2026_12_15_000000_create_stock_adjustments.php": "72cef603c1a798259d858198a8a10085dd17070bb35269da16e281f1d16e7ddd",
     "2026_12_16_000000_create_company_settings.php": "18a686acce7854587203459e246b264c470365372d44c8ce794a8494d479726a",
@@ -46,5 +46,6 @@
     "2026_12_22_000000_create_financial_report_export_events.php": "46baabe046fb59b682cd995a0fb038f9548514699ec6caf38665cdca7c69860d",
     "2026_12_23_000000_create_user_role_permissions.php": "0642e42c8da140331902e7efa38cfca19c549bcc4dfdcd2aeb9f8a9e8b2382ce",
     "2026_12_24_000000_create_stock_valuation_baselines.php": "5940a5d42a7f0e1b73b02d7a3f7d2fc6457b28b8676a389c3b37f980c294fef8",
-    "2026_12_25_000000_add_commercial_charges_and_delivery_eligibility.php": "3d4e66dc70f2dc264b5d5290ee4e96440ad9c11afaacfb6d4ce41f8695527892"
+    "2026_12_25_000000_add_commercial_charges_and_delivery_eligibility.php": "3d4e66dc70f2dc264b5d5290ee4e96440ad9c11afaacfb6d4ce41f8695527892",
+    "2026_12_27_000000_add_erp_profile_fields_to_customers_table.php": "3003c02681888073aadad21de0bb3a80b16e804b830539073ae1bb795e269424"
 }
