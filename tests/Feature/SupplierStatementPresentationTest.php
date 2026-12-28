@@ -1,0 +1,532 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\FiscalPeriod;
+use Tests\TestCase;
+
+/** Controlled Blade rendering and inactive-route checks only; no database or HTTP server. */
+class SupplierStatementPresentationTest extends TestCase
+{
+    public function test_settlement_routes_remain_inactive_and_statements_render_independently(): void
+    {
+        $this->withoutVite();
+        $routes = app('router')->getRoutes();
+        foreach ([
+            'accounting.suppliers.statement',
+            'accounting.accounts.statement',
+            'accounting.statements',
+            'accounting.cash-flow-aging',
+            'purchase.supplier-bills.post',
+            'purchase.supplier-payments.store',
+            'purchase.supplier-payments.update',
+            'purchase.supplier-payments.review',
+            'purchase.supplier-payments.post',
+            'accounting.journals.reverse',
+            'accounting.journal-drafts.review',
+            'accounting.journal-drafts.post',
+            'accounting.journals.cash-flow',
+            'accounting.customers.statement',
+            'accounting.receivable-aging',
+            'sales.invoices.store',
+            'sales.invoices.update',
+            'sales.invoices.review',
+            'sales.invoices.receivable',
+            'sales.invoices.post',
+            'sales.customer-receipts.store',
+            'sales.customer-receipts.update',
+            'sales.customer-receipts.review',
+            'sales.customer-receipts.post',
+        ] as $routeName) {
+            $this->assertNull($routes->getByName($routeName));
+        }
+
+        $billKey = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        $paymentKey = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+        $supplierHtml = view('preview.supplier-statement', [
+            'supplier' => (object) ['id' => 5, 'code' => 'SUP-001', 'name' => 'Shapla Traders'],
+            'total_billed_bdt' => '1000.00',
+            'total_settled_bdt' => '250.00',
+            'closing_payable_bdt' => '750.00',
+            'bills' => [
+                $billKey => [
+                    'billed_bdt' => '1000.00',
+                    'settled_bdt' => '250.00',
+                    'outstanding_bdt' => '750.00',
+                ],
+            ],
+            'lines' => [
+                [
+                    'entry_id' => 101,
+                    'entry_key' => '10000000-0000-4000-8000-000000000101',
+                    'posting_date' => '2026-12-10',
+                    'kind' => 'posting',
+                    'reverses_entry_id' => null,
+                    'source_type' => 'supplier_bill',
+                    'source_id' => $billKey,
+                    'bill_key' => $billKey,
+                    'account_id' => 201,
+                    'account_code' => 'SYN-AP',
+                    'debit_bdt' => '0.00',
+                    'credit_bdt' => '1000.00',
+                    'running_payable_bdt' => '1000.00',
+                ],
+                [
+                    'entry_id' => 102,
+                    'entry_key' => '10000000-0000-4000-8000-000000000102',
+                    'posting_date' => '2026-12-11',
+                    'kind' => 'posting',
+                    'reverses_entry_id' => null,
+                    'source_type' => 'supplier_payment',
+                    'source_id' => $paymentKey,
+                    'bill_key' => $billKey,
+                    'account_id' => 201,
+                    'account_code' => 'SYN-AP',
+                    'debit_bdt' => '250.00',
+                    'credit_bdt' => '0.00',
+                    'running_payable_bdt' => '750.00',
+                ],
+            ],
+        ])->render();
+
+        $this->assertStringContainsString('SUP-001 — Shapla Traders', $supplierHtml);
+        $this->assertStringContainsString('Total posted bills: <strong>1000.00 BDT</strong>', $supplierHtml);
+        $this->assertStringContainsString('Total settled: <strong>250.00 BDT</strong>', $supplierHtml);
+        $this->assertStringContainsString('Closing payable: <strong>750.00 BDT</strong>', $supplierHtml);
+        $this->assertStringContainsString('<code>'.$billKey.'</code>', $supplierHtml);
+        $this->assertStringContainsString('<code>'.$paymentKey.'</code>', $supplierHtml);
+        $this->assertStringContainsString('10-12-2026', $supplierHtml);
+        $this->assertStringContainsString('11-12-2026', $supplierHtml);
+
+        $accountHtml = view('preview.account-statement', [
+            'account_id' => 201,
+            'code' => 'SYN-AP',
+            'name' => 'Synthetic Accounts Payable Control',
+            'classification' => 'liabilities',
+            'debit_movement_bdt' => '250.00',
+            'credit_movement_bdt' => '1000.00',
+            'closing_side' => 'credit',
+            'closing_balance_bdt' => '750.00',
+            'lines' => [
+                [
+                    'entry_id' => 101,
+                    'entry_key' => '10000000-0000-4000-8000-000000000101',
+                    'line_number' => 2,
+                    'posting_date' => '2026-12-10',
+                    'kind' => 'posting',
+                    'reverses_entry_id' => null,
+                    'source_type' => 'supplier_bill',
+                    'source_id' => $billKey,
+                    'bill_key' => $billKey,
+                    'supplier_id' => 5,
+                    'debit_bdt' => '0.00',
+                    'credit_bdt' => '1000.00',
+                    'balance_side' => 'credit',
+                    'balance_bdt' => '1000.00',
+                ],
+            ],
+        ])->render();
+        $this->assertStringContainsString('Account Statement · SYN-AP — Synthetic Accounts Payable Control', $accountHtml);
+        $this->assertStringContainsString('Closing balance (credit): <strong>750.00 BDT</strong>', $accountHtml);
+        $this->assertStringContainsString('Supplier #5', $accountHtml);
+
+        $statementsHtml = view('preview.financial-statements', [
+            'balance_sheet' => [
+                'assets_bdt' => '2750.00',
+                'liabilities_bdt' => '750.00',
+                'equity_accounts_bdt' => '2000.00',
+                'current_earnings_bdt' => '0.00',
+                'total_equity_bdt' => '2000.00',
+                'financing_total_bdt' => '2750.00',
+                'difference_bdt' => '0.00',
+            ],
+            'profit_and_loss' => [
+                'rows' => [
+                    ['account_id' => 401, 'code' => 'SYN-SALES', 'name' => 'Synthetic Sales', 'classification' => 'income', 'income_bdt' => '1000.00', 'expense_bdt' => '0.00'],
+                    ['account_id' => 501, 'code' => 'SYN-EXP', 'name' => 'Synthetic Expense', 'classification' => 'expenses', 'income_bdt' => '0.00', 'expense_bdt' => '250.50'],
+                ],
+                'total_income_bdt' => '1000.00',
+                'total_expense_bdt' => '250.50',
+                'net_earnings_bdt' => '749.50',
+            ],
+            'trial_balance' => [
+                'rows' => [
+                    [
+                        'account_id' => 201,
+                        'code' => 'SYN-AP',
+                        'name' => 'Synthetic Accounts Payable Control',
+                        'classification' => 'liabilities',
+                        'debit_movement_bdt' => '250.00',
+                        'credit_movement_bdt' => '1000.00',
+                        'debit_balance_bdt' => '0.00',
+                        'credit_balance_bdt' => '750.00',
+                    ],
+                ],
+                'movement_debit_bdt' => '3250.00',
+                'movement_credit_bdt' => '3250.00',
+                'closing_debit_bdt' => '2750.00',
+                'closing_credit_bdt' => '2750.00',
+            ],
+        ])->render();
+        $this->assertStringContainsString('Balance Sheet (BDT)', $statementsHtml);
+        $this->assertStringContainsString('749.50', $statementsHtml);
+        $this->assertStringContainsString('3250.00', $statementsHtml);
+
+        $cashFlowAgingHtml = view('preview.cash-flow-aging', [
+            'as_of_date' => '2026-12-11',
+            'fiscal_period' => FiscalPeriod::forDate('2026-12-11'),
+            'cash_flow' => [
+                'inflow_bdt' => '0.00',
+                'outflow_bdt' => '4000.00',
+                'net_cash_change_bdt' => '-4000.00',
+                'internal_transfer_count' => 1,
+                'categories' => [
+                    'operating' => ['entry_count' => 1, 'inflow_bdt' => '0.00', 'outflow_bdt' => '1000.50', 'net_bdt' => '-1000.50'],
+                    'investing' => ['entry_count' => 1, 'inflow_bdt' => '0.00', 'outflow_bdt' => '2000.00', 'net_bdt' => '-2000.00'],
+                    'financing' => ['entry_count' => 0, 'inflow_bdt' => '0.00', 'outflow_bdt' => '0.00', 'net_bdt' => '0.00'],
+                    'pending' => ['entry_count' => 1, 'inflow_bdt' => '0.00', 'outflow_bdt' => '999.50', 'net_bdt' => '-999.50'],
+                ],
+            ],
+            'payable_aging' => [
+                'as_of_date' => '2026-12-11',
+                'suppliers' => [
+                    5 => [
+                        'supplier_id' => 5,
+                        '0_30_bdt' => '0.00',
+                        '31_60_bdt' => '750.00',
+                        '61_90_bdt' => '0.00',
+                        '91_plus_bdt' => '500.00',
+                        'total_outstanding_bdt' => '1250.00',
+                    ],
+                ],
+                'buckets' => [
+                    '0_30_bdt' => '0.00',
+                    '31_60_bdt' => '750.00',
+                    '61_90_bdt' => '0.00',
+                    '91_plus_bdt' => '500.00',
+                ],
+                'total_outstanding_bdt' => '1250.00',
+            ],
+        ])->render();
+        $this->assertStringContainsString('FY2026-2027', $cashFlowAgingHtml);
+        $this->assertStringContainsString('1000.50', $cashFlowAgingHtml);
+        $this->assertStringContainsString('2000.00', $cashFlowAgingHtml);
+        $this->assertStringContainsString('999.50', $cashFlowAgingHtml);
+        $this->assertStringContainsString('1250.00', $cashFlowAgingHtml);
+
+        $invoiceKey = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+        $receiptKey = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+
+        $customerHtml = view('preview.customer-statement', [
+            'customer' => (object) ['id' => 7, 'code' => 'CUS-001', 'name' => 'Padma Retailers'],
+            'total_invoiced_bdt' => '1000.00',
+            'total_settled_bdt' => '250.00',
+            'closing_receivable_bdt' => '750.00',
+            'invoices' => [
+                $invoiceKey => [
+                    'invoiced_bdt' => '1000.00',
+                    'settled_bdt' => '250.00',
+                    'outstanding_bdt' => '750.00',
+                ],
+            ],
+            'lines' => [
+                [
+                    'entry_id' => 301,
+                    'entry_key' => '10000000-0000-4000-8000-000000000301',
+                    'posting_date' => '2026-12-10',
+                    'kind' => 'posting',
+                    'reverses_entry_id' => null,
+                    'source_type' => 'sales_invoice',
+                    'source_id' => $invoiceKey,
+                    'invoice_key' => $invoiceKey,
+                    'account_id' => 104,
+                    'account_code' => 'SYN-AR',
+                    'debit_bdt' => '1000.00',
+                    'credit_bdt' => '0.00',
+                    'running_receivable_bdt' => '1000.00',
+                ],
+                [
+                    'entry_id' => 302,
+                    'entry_key' => '10000000-0000-4000-8000-000000000302',
+                    'posting_date' => '2026-12-11',
+                    'kind' => 'posting',
+                    'reverses_entry_id' => null,
+                    'source_type' => 'customer_receipt',
+                    'source_id' => $receiptKey,
+                    'invoice_key' => $invoiceKey,
+                    'account_id' => 104,
+                    'account_code' => 'SYN-AR',
+                    'debit_bdt' => '0.00',
+                    'credit_bdt' => '250.00',
+                    'running_receivable_bdt' => '750.00',
+                ],
+            ],
+        ])->render();
+        $this->assertStringContainsString('CUS-001 — Padma Retailers', $customerHtml);
+        $this->assertStringContainsString('Total posted invoices: <strong>1000.00 BDT</strong>', $customerHtml);
+        $this->assertStringContainsString('Closing receivable: <strong>750.00 BDT</strong>', $customerHtml);
+        $this->assertStringContainsString('<code>'.$invoiceKey.'</code>', $customerHtml);
+
+        $arAccountHtml = view('preview.account-statement', [
+            'account_id' => 104,
+            'code' => 'SYN-AR',
+            'name' => 'Synthetic Accounts Receivable Control',
+            'classification' => 'assets',
+            'debit_movement_bdt' => '1000.00',
+            'credit_movement_bdt' => '250.00',
+            'closing_side' => 'debit',
+            'closing_balance_bdt' => '750.00',
+            'lines' => [
+                [
+                    'entry_id' => 301,
+                    'entry_key' => '10000000-0000-4000-8000-000000000301',
+                    'line_number' => 1,
+                    'posting_date' => '2026-12-10',
+                    'kind' => 'posting',
+                    'reverses_entry_id' => null,
+                    'source_type' => 'sales_invoice',
+                    'source_id' => $invoiceKey,
+                    'bill_key' => null,
+                    'supplier_id' => null,
+                    'invoice_key' => $invoiceKey,
+                    'customer_id' => 7,
+                    'debit_bdt' => '1000.00',
+                    'credit_bdt' => '0.00',
+                    'balance_side' => 'debit',
+                    'balance_bdt' => '1000.00',
+                ],
+            ],
+        ])->render();
+        $this->assertStringContainsString('Customer #7', $arAccountHtml);
+        $this->assertStringContainsString('<code>'.$invoiceKey.'</code>', $arAccountHtml);
+
+        $receivableAgingHtml = view('preview.receivable-aging', [
+            'as_of_date' => '2026-12-11',
+            'fiscal_period' => FiscalPeriod::forDate('2026-12-11'),
+            'receivable_aging' => [
+                'as_of_date' => '2026-12-11',
+                'customers' => [
+                    7 => [
+                        'customer_id' => 7,
+                        '0_30_bdt' => '750.00',
+                        '31_60_bdt' => '0.00',
+                        '61_90_bdt' => '0.00',
+                        '91_plus_bdt' => '0.00',
+                        'total_outstanding_bdt' => '750.00',
+                    ],
+                ],
+                'buckets' => [
+                    '0_30_bdt' => '750.00',
+                    '31_60_bdt' => '0.00',
+                    '61_90_bdt' => '0.00',
+                    '91_plus_bdt' => '0.00',
+                ],
+                'total_outstanding_bdt' => '750.00',
+            ],
+        ])->render();
+        $this->assertStringContainsString('FY2026-2027', $receivableAgingHtml);
+        $this->assertStringContainsString('Customer #7', $receivableAgingHtml);
+        $this->assertStringContainsString('750.00', $receivableAgingHtml);
+    }
+
+    public function test_drilldown_links_connect_statements_to_accounts_and_suppliers_when_routes_are_loaded(): void
+    {
+        $this->withoutVite();
+        $routes = app('router')->getRoutes();
+        require base_path('routes/supplier-settlements.php');
+        require base_path('routes/customer-settlements.php');
+        $routes->refreshNameLookups();
+
+        $billKey = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+        $statementsHtml = view('preview.financial-statements', [
+            'balance_sheet' => [
+                'assets_bdt' => '2750.00',
+                'liabilities_bdt' => '750.00',
+                'equity_accounts_bdt' => '2000.00',
+                'current_earnings_bdt' => '0.00',
+                'total_equity_bdt' => '2000.00',
+                'financing_total_bdt' => '2750.00',
+                'difference_bdt' => '0.00',
+            ],
+            'profit_and_loss' => [
+                'rows' => [],
+                'total_income_bdt' => '0.00',
+                'total_expense_bdt' => '0.00',
+                'net_earnings_bdt' => '0.00',
+            ],
+            'trial_balance' => [
+                'rows' => [
+                    [
+                        'account_id' => 201,
+                        'code' => 'SYN-AP',
+                        'name' => 'Synthetic Accounts Payable Control',
+                        'classification' => 'liabilities',
+                        'debit_movement_bdt' => '250.00',
+                        'credit_movement_bdt' => '1000.00',
+                        'debit_balance_bdt' => '0.00',
+                        'credit_balance_bdt' => '750.00',
+                    ],
+                ],
+                'movement_debit_bdt' => '1250.00',
+                'movement_credit_bdt' => '1250.00',
+                'closing_debit_bdt' => '1000.00',
+                'closing_credit_bdt' => '1000.00',
+            ],
+        ])->render();
+        $this->assertStringContainsString('href="/accounting/accounts/201/statement"', $statementsHtml);
+
+        $accountHtml = view('preview.account-statement', [
+            'account_id' => 201,
+            'code' => 'SYN-AP',
+            'name' => 'Synthetic Accounts Payable Control',
+            'classification' => 'liabilities',
+            'debit_movement_bdt' => '250.00',
+            'credit_movement_bdt' => '1000.00',
+            'closing_side' => 'credit',
+            'closing_balance_bdt' => '750.00',
+            'lines' => [
+                [
+                    'entry_id' => 101,
+                    'entry_key' => '10000000-0000-4000-8000-000000000101',
+                    'line_number' => 2,
+                    'posting_date' => '2026-12-10',
+                    'kind' => 'posting',
+                    'reverses_entry_id' => null,
+                    'source_type' => 'supplier_bill',
+                    'source_id' => $billKey,
+                    'bill_key' => $billKey,
+                    'supplier_id' => 5,
+                    'debit_bdt' => '0.00',
+                    'credit_bdt' => '1000.00',
+                    'balance_side' => 'credit',
+                    'balance_bdt' => '1000.00',
+                ],
+            ],
+        ])->render();
+        $this->assertStringContainsString('href="/accounting/statements"', $accountHtml);
+        $this->assertStringContainsString('href="/accounting/suppliers/5/statement"', $accountHtml);
+
+        $supplierHtml = view('preview.supplier-statement', [
+            'supplier' => (object) ['id' => 5, 'code' => 'SUP-001', 'name' => 'Shapla Traders'],
+            'total_billed_bdt' => '1000.00',
+            'total_settled_bdt' => '0.00',
+            'closing_payable_bdt' => '1000.00',
+            'bills' => [
+                $billKey => ['billed_bdt' => '1000.00', 'settled_bdt' => '0.00', 'outstanding_bdt' => '1000.00'],
+            ],
+            'lines' => [
+                [
+                    'entry_id' => 101,
+                    'entry_key' => '10000000-0000-4000-8000-000000000101',
+                    'posting_date' => '2026-12-10',
+                    'kind' => 'posting',
+                    'reverses_entry_id' => null,
+                    'source_type' => 'supplier_bill',
+                    'source_id' => $billKey,
+                    'bill_key' => $billKey,
+                    'account_id' => 201,
+                    'account_code' => 'SYN-AP',
+                    'debit_bdt' => '0.00',
+                    'credit_bdt' => '1000.00',
+                    'running_payable_bdt' => '1000.00',
+                ],
+            ],
+        ])->render();
+        $this->assertStringContainsString('href="/accounting/accounts/201/statement"', $supplierHtml);
+
+        $cashFlowAgingDrilldownHtml = view('preview.cash-flow-aging', [
+            'as_of_date' => '2026-12-11',
+            'fiscal_period' => FiscalPeriod::forDate('2026-12-11'),
+            'cash_flow' => [
+                'inflow_bdt' => '0.00',
+                'outflow_bdt' => '0.00',
+                'net_cash_change_bdt' => '0.00',
+                'internal_transfer_count' => 0,
+                'categories' => [
+                    'operating' => ['entry_count' => 0, 'inflow_bdt' => '0.00', 'outflow_bdt' => '0.00', 'net_bdt' => '0.00'],
+                    'investing' => ['entry_count' => 0, 'inflow_bdt' => '0.00', 'outflow_bdt' => '0.00', 'net_bdt' => '0.00'],
+                    'financing' => ['entry_count' => 0, 'inflow_bdt' => '0.00', 'outflow_bdt' => '0.00', 'net_bdt' => '0.00'],
+                    'pending' => ['entry_count' => 0, 'inflow_bdt' => '0.00', 'outflow_bdt' => '0.00', 'net_bdt' => '0.00'],
+                ],
+            ],
+            'payable_aging' => [
+                'as_of_date' => '2026-12-11',
+                'suppliers' => [
+                    5 => [
+                        'supplier_id' => 5,
+                        '0_30_bdt' => '1000.00',
+                        '31_60_bdt' => '0.00',
+                        '61_90_bdt' => '0.00',
+                        '91_plus_bdt' => '0.00',
+                        'total_outstanding_bdt' => '1000.00',
+                    ],
+                ],
+                'buckets' => [
+                    '0_30_bdt' => '1000.00',
+                    '31_60_bdt' => '0.00',
+                    '61_90_bdt' => '0.00',
+                    '91_plus_bdt' => '0.00',
+                ],
+                'total_outstanding_bdt' => '1000.00',
+            ],
+        ])->render();
+        $this->assertStringContainsString('href="/accounting/suppliers/5/statement"', $cashFlowAgingDrilldownHtml);
+
+        $invoiceKey = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+        $customerDrilldownHtml = view('preview.customer-statement', [
+            'customer' => (object) ['id' => 7, 'code' => 'CUS-001', 'name' => 'Padma Retailers'],
+            'total_invoiced_bdt' => '1000.00',
+            'total_settled_bdt' => '0.00',
+            'closing_receivable_bdt' => '1000.00',
+            'invoices' => [
+                $invoiceKey => ['invoiced_bdt' => '1000.00', 'settled_bdt' => '0.00', 'outstanding_bdt' => '1000.00'],
+            ],
+            'lines' => [
+                [
+                    'entry_id' => 301,
+                    'entry_key' => '10000000-0000-4000-8000-000000000301',
+                    'posting_date' => '2026-12-10',
+                    'kind' => 'posting',
+                    'reverses_entry_id' => null,
+                    'source_type' => 'sales_invoice',
+                    'source_id' => $invoiceKey,
+                    'invoice_key' => $invoiceKey,
+                    'account_id' => 104,
+                    'account_code' => 'SYN-AR',
+                    'debit_bdt' => '1000.00',
+                    'credit_bdt' => '0.00',
+                    'running_receivable_bdt' => '1000.00',
+                ],
+            ],
+        ])->render();
+        $this->assertStringContainsString('href="/accounting/accounts/104/statement"', $customerDrilldownHtml);
+
+        $receivableAgingDrilldownHtml = view('preview.receivable-aging', [
+            'as_of_date' => '2026-12-11',
+            'fiscal_period' => FiscalPeriod::forDate('2026-12-11'),
+            'receivable_aging' => [
+                'as_of_date' => '2026-12-11',
+                'customers' => [
+                    7 => [
+                        'customer_id' => 7,
+                        '0_30_bdt' => '1000.00',
+                        '31_60_bdt' => '0.00',
+                        '61_90_bdt' => '0.00',
+                        '91_plus_bdt' => '0.00',
+                        'total_outstanding_bdt' => '1000.00',
+                    ],
+                ],
+                'buckets' => [
+                    '0_30_bdt' => '1000.00',
+                    '31_60_bdt' => '0.00',
+                    '61_90_bdt' => '0.00',
+                    '91_plus_bdt' => '0.00',
+                ],
+                'total_outstanding_bdt' => '1000.00',
+            ],
+        ])->render();
+        $this->assertStringContainsString('href="/accounting/customers/7/statement"', $receivableAgingDrilldownHtml);
+    }
+}

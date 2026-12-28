@@ -1,0 +1,44 @@
+// A response consistency check only; it cannot prove database commit or authorization.
+const key = (value) => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+const version = (value) => Number.isInteger(value) && value >= 1 && value <= 2147483647;
+const identity = (value) => typeof value === 'string' && /^[1-9][0-9]{0,18}$/.test(value)
+    && (value.length < 19 || value <= '9223372036854775807');
+
+export const isIndependentFulfilmentReviewer = (reviewerId, document) => {
+    if (!identity(reviewerId) || document?.state !== 'submitted') return false;
+    return [document.creator_id, document.last_editor_id, document.submitted_by]
+        .every((participant) => identity(participant) && participant !== reviewerId);
+};
+const canonicalLines = (lines) => {
+    if (!Array.isArray(lines) || lines.length < 1 || lines.length > 1000) return null;
+    const seen = new Set();
+    const result = [];
+    for (const line of lines) {
+        if (!line || !key(line.order_line_key) || seen.has(line.order_line_key) || typeof line.quantity !== 'string'
+            || !/^(0|[1-9][0-9]{0,17})(\.[0-9]{1,6})?$/.test(line.quantity) || /^0(\.0+)?$/.test(line.quantity)) return null;
+        seen.add(line.order_line_key);
+        const [integer, fraction = ''] = line.quantity.split('.');
+        result.push([line.order_line_key, `${integer}.${fraction.padEnd(6, '0')}`]);
+    }
+    return result;
+};
+
+export const matchesFulfilmentEditAcknowledgement = (actual, before, requestedLines) => {
+    if (!actual || !before || !key(before.draft_key) || !key(before.order_key)
+        || !['purchase', 'sales'].includes(before.order_kind) || !identity(before.warehouse_id) || !identity(before.creator_id) || !identity(before.last_editor_id)
+        || !version(before.version) || !version(before.order_version)) return false;
+    for (const field of ['draft_key', 'order_key', 'order_kind', 'warehouse_id', 'creator_id', 'order_version']) {
+        if (actual[field] !== before[field]) return false;
+    }
+    const previous = canonicalLines(before.lines);
+    const requested = canonicalLines(requestedLines);
+    const returned = canonicalLines(actual.lines);
+    if (previous === null || requested === null || returned === null || JSON.stringify(returned) !== JSON.stringify(requested)) return false;
+    const changed = JSON.stringify(previous) !== JSON.stringify(requested);
+    const expectedVersion = before.version + (changed ? 1 : 0);
+    if (!version(expectedVersion) || actual.version !== expectedVersion || !identity(actual.last_editor_id)) return false;
+    if (!changed && actual.last_editor_id !== before.last_editor_id) return false;
+    const products = new Map(before.lines.map((line) => [line.order_line_key, line.product_id]));
+    return actual.lines.every((line) => identity(line.product_id)
+        && (!products.has(line.order_line_key) || line.product_id === products.get(line.order_line_key)));
+};

@@ -1,0 +1,498 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Unit;
+
+use App\Http\TradeReturnController;
+use App\Models\User;
+use App\OrderApprovalState;
+use App\StockMovementKind;
+use App\StockPostingAuthorization;
+use App\StockPostingRequest;
+use App\TradeOrderKind;
+use App\TradeReturnDocument;
+use App\TradeReturnService;
+use App\VerifiedMfaSession;
+use DomainException;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\Access\Response;
+use Illuminate\Container\Container;
+use Illuminate\Contracts\Auth\Access\Gate;
+use Illuminate\Database\Connection;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\Grammars\PostgresGrammar;
+use Illuminate\Database\Query\Processors\PostgresProcessor;
+use Illuminate\Http\Request;
+use Illuminate\Session\ArraySessionHandler;
+use Illuminate\Session\Store;
+use Illuminate\Support\Facades\Facade;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\TestCase;
+use RuntimeException;
+
+/** Mocked PostgreSQL connection only: no PDO, live SQL, environment access or migrations. */
+class TradeReturnPersistenceBoundaryTest extends TestCase
+{
+    private const ORDER = '11111111-1111-4111-8111-111111111111';
+
+    private const LINE_1 = '22222222-2222-4222-8222-222222222222';
+
+    private const FULFILMENT = '33333333-3333-4333-8333-333333333333';
+
+    private const RETURN_KEY = '44444444-4444-4444-8444-444444444444';
+
+    public function test_purchase_and_sales_return_posting_remain_disabled_without_policy(): void
+    {
+        $unwiredConnection = $this->createMock(Connection::class);
+        $unwiredConnection->expects($this->never())->method('transaction');
+        $gate = $this->createMock(Gate::class);
+        $request = $this->request();
+        $gate->expects($this->exactly(2))->method('forUser')->with($request->user('web'))->willReturnSelf();
+        $gate->expects($this->exactly(2))->method('authorize')->willReturn(Response::allow());
+        $service = new TradeReturnService($unwiredConnection, $gate);
+
+        try {
+            $service->postTradeReturn($request, TradeOrderKind::Purchase, self::RETURN_KEY, 3);
+            $this->fail('Purchase Return posted without StockPostingAuthorization.');
+        } catch (DomainException $error) {
+            $this->assertStringContainsString('unavailable', $error->getMessage());
+        }
+
+        try {
+            $service->postTradeReturn($request, TradeOrderKind::Sales, self::RETURN_KEY, 3);
+            $this->fail('Sales Return posted without StockPostingAuthorization.');
+        } catch (DomainException $error) {
+            $this->assertStringContainsString('unavailable', $error->getMessage());
+        }
+    }
+
+    public function test_purchase_return_posting_replays_and_enforces_no_negative_stock(): void
+    {
+        $doc = $this->approvedReturn(TradeOrderKind::Purchase);
+
+        foreach (['purchase_fresh', 'purchase_replay', 'purchase_negative_stock'] as $mode) {
+            [$service, $request, $trace] = $this->returnFixture($doc, $mode);
+            $plan = null;
+            try {
+                $plan = $service->postTradeReturn($request, TradeOrderKind::Purchase, self::RETURN_KEY, 3);
+            } catch (RuntimeException $error) {
+                $this->assertSame('purchase_negative_stock', $mode);
+                $this->assertStringContainsString('not confirmed', $error->getMessage());
+            }
+
+            $this->assertSame(['purchase.returns.post', 'purchase.returns.post'], $trace->abilities);
+            $this->assertSame([], $trace->unexpected);
+            if ($mode === 'purchase_fresh') {
+                $this->assertNotNull($plan);
+                $this->assertFalse($plan->replayed);
+                $this->assertSame([self::LINE_1 => '7.500000'], $plan->remainingReturnableByLine);
+                $this->assertSame(['10.000000', '7.500000'], $trace->beforeAfter);
+                $this->assertCount(2, $trace->writes);
+                $this->assertStringContainsString('insert into "stock_ledger_entries"', $trace->writes[0]);
+                $this->assertStringContainsString('insert into "trade_return_postings"', $trace->writes[1]);
+            } elseif ($mode === 'purchase_replay') {
+                $this->assertNotNull($plan);
+                $this->assertTrue($plan->replayed);
+                $this->assertSame([], $plan->entries);
+                $this->assertSame([self::LINE_1 => '7.500000'], $plan->remainingReturnableByLine);
+                $this->assertSame([], $trace->writes);
+            }
+        }
+    }
+
+    public function test_sales_return_posting_replays_and_blocks_over_return(): void
+    {
+        $doc = $this->approvedReturn(TradeOrderKind::Sales);
+
+        foreach (['sales_fresh', 'sales_replay', 'sales_over_return'] as $mode) {
+            [$service, $request, $trace] = $this->returnFixture($doc, $mode);
+            $plan = null;
+            try {
+                $plan = $service->postTradeReturn($request, TradeOrderKind::Sales, self::RETURN_KEY, 3);
+            } catch (RuntimeException $error) {
+                $this->assertSame('sales_over_return', $mode);
+                $this->assertStringContainsString('not confirmed', $error->getMessage());
+            }
+
+            $this->assertSame(['sales.returns.post', 'sales.returns.post'], $trace->abilities);
+            $this->assertSame([], $trace->unexpected);
+            if ($mode === 'sales_fresh') {
+                $this->assertNotNull($plan);
+                $this->assertFalse($plan->replayed);
+                $this->assertSame([self::LINE_1 => '7.500000'], $plan->remainingReturnableByLine);
+                $this->assertSame(['5.000000', '7.500000'], $trace->beforeAfter);
+                $this->assertCount(2, $trace->writes);
+            } elseif ($mode === 'sales_replay') {
+                $this->assertNotNull($plan);
+                $this->assertTrue($plan->replayed);
+                $this->assertSame([], $plan->entries);
+                $this->assertSame([self::LINE_1 => '7.500000'], $plan->remainingReturnableByLine);
+                $this->assertSame([], $trace->writes);
+            }
+        }
+    }
+
+    public function test_draft_create_revise_and_blocked_return_after_posting(): void
+    {
+        $doc = $this->approvedReturn(TradeOrderKind::Purchase);
+
+        foreach (['create_fresh', 'create_replay'] as $mode) {
+            [$service, $request, $trace] = $this->returnFixture($doc, $mode);
+            $result = $service->createReturnDraft(
+                $request,
+                TradeOrderKind::Purchase,
+                self::RETURN_KEY,
+                self::ORDER,
+                self::FULFILMENT,
+                3,
+                '2026-12-11',
+                'Damaged cartons received.',
+                [['order_line_key' => self::LINE_1, 'quantity' => '2.500000', 'condition_note' => 'Torn box']],
+            );
+            $this->assertSame(['purchase.returns.create', 'purchase.returns.create'], $trace->abilities);
+            $this->assertSame([], $trace->unexpected);
+            $this->assertSame($mode === 'create_replay', $result['replayed']);
+            $this->assertSame([self::LINE_1 => '7.500000'], $result['remaining_returnable_by_line']);
+        }
+
+        [$reviseService, $reviseRequest, $reviseTrace] = $this->returnFixture($doc, 'revise');
+        $revised = $reviseService->reviseReturnDraft(
+            $reviseRequest,
+            TradeOrderKind::Purchase,
+            self::RETURN_KEY,
+            1,
+            '2026-12-11',
+            'Updated return quantity.',
+            [['order_line_key' => self::LINE_1, 'quantity' => '4.000000', 'condition_note' => 'Wet bags']],
+        );
+        $this->assertSame(['purchase.returns.edit', 'purchase.returns.edit'], $reviseTrace->abilities);
+        $this->assertSame(OrderApprovalState::Draft, $revised->workflow->state);
+        $this->assertSame('4.000000', $revised->lines[0]['quantity']);
+
+        [$blockedService, $blockedRequest, $blockedTrace] = $this->returnFixture($doc, 'return_blocked');
+        try {
+            $blockedService->reviewReturnDraft(
+                $blockedRequest,
+                TradeOrderKind::Purchase,
+                self::RETURN_KEY,
+                3,
+                'return',
+                'Attempt reopen after posting.',
+            );
+            $this->fail('Posted trade return was allowed to return to draft.');
+        } catch (RuntimeException $error) {
+            $this->assertStringContainsString('not confirmed', $error->getMessage());
+            $this->assertSame([], $blockedTrace->writes);
+        }
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function test_controller_checks_permission_before_validation_or_service_resolution(): void
+    {
+        $container = new Container;
+        $gate = $this->createMock(Gate::class);
+        $gate->expects($this->once())->method('authorize')->with('sales.returns.create')
+            ->willThrowException(new AuthorizationException('Forbidden'));
+        $container->instance(Gate::class, $gate);
+        $container->bind(TradeReturnService::class, static function (): never {
+            throw new RuntimeException('Service resolved before authorization.');
+        });
+        Container::setInstance($container);
+        Facade::setFacadeApplication($container);
+
+        $this->expectException(AuthorizationException::class);
+        (new TradeReturnController)->storeSalesReturnDraft(
+            new Request([], ['return_key' => 'invalid']),
+            'bad-order',
+            'bad-delivery',
+        );
+    }
+
+    private function approvedReturn(TradeOrderKind $kind): TradeReturnDocument
+    {
+        return TradeReturnDocument::draft(
+            self::RETURN_KEY,
+            $kind,
+            self::FULFILMENT,
+            3,
+            self::ORDER,
+            5,
+            1,
+            '2026-12-11',
+            'Damaged cartons received.',
+            [['order_line_key' => self::LINE_1, 'product_id' => 10, 'quantity' => '10.000000']],
+            [self::LINE_1 => '0.000000'],
+            [['order_line_key' => self::LINE_1, 'quantity' => '2.500000', 'condition_note' => 'Torn box']],
+            9,
+        )->submit(8, 1)->approve(11, 2);
+    }
+
+    /**
+     * @return array{TradeReturnService, Request, \stdClass}
+     */
+    private function returnFixture(TradeReturnDocument $approvedDoc, string $mode): array
+    {
+        $trace = (object) ['writes' => [], 'abilities' => [], 'unexpected' => [], 'beforeAfter' => []];
+        $kind = $approvedDoc->orderKind;
+
+        $draftDoc = TradeReturnDocument::draft(
+            self::RETURN_KEY,
+            $kind,
+            self::FULFILMENT,
+            3,
+            self::ORDER,
+            5,
+            1,
+            '2026-12-11',
+            'Damaged cartons received.',
+            [['order_line_key' => self::LINE_1, 'product_id' => 10, 'quantity' => '10.000000']],
+            [self::LINE_1 => '0.000000'],
+            [['order_line_key' => self::LINE_1, 'quantity' => '2.500000', 'condition_note' => 'Torn box']],
+            9,
+        );
+        $activeDoc = in_array($mode, ['create_fresh', 'create_replay', 'revise'], true)
+            ? $draftDoc
+            : $approvedDoc;
+        $snapshot = $activeDoc->snapshot();
+
+        $postingRequest = new StockPostingRequest(
+            $kind === TradeOrderKind::Purchase ? StockMovementKind::Issue : StockMovementKind::Receipt,
+            9,
+            10,
+            1,
+            $kind === TradeOrderKind::Purchase ? 'purchase_return' : 'sales_return',
+            self::RETURN_KEY,
+            self::LINE_1,
+            '2.500000',
+            null,
+            null,
+        );
+        $postingFingerprint = $postingRequest->fingerprint();
+
+        $connection = $this->createMock(Connection::class);
+        $connection->expects($this->never())->method('getPdo');
+        $connection->expects($this->never())->method('getReadPdo');
+        $connection->method('getDriverName')->willReturn('pgsql');
+        $connection->method('transactionLevel')->willReturn(0);
+        $connection->expects($this->once())->method('transaction')->with($this->isCallable(), 1)
+            ->willReturnCallback(static fn (callable $operation): mixed => $operation());
+        $connection->expects($this->once())->method('selectOne')->with('SHOW transaction_isolation', [], false)
+            ->willReturn((object) ['transaction_isolation' => 'read committed']);
+        $connection->method('table')->willReturnCallback(
+            static fn (string $table): Builder => (new Builder($connection, new PostgresGrammar($connection), new PostgresProcessor))->from($table),
+        );
+
+        $selectCallback = function (string $sql, array $bindings, bool $readPdo = false) use (
+            $mode, $trace, $kind, $activeDoc, $snapshot, $postingFingerprint
+        ): array {
+            if ($readPdo) {
+                $trace->unexpected[] = 'read replica';
+            }
+            if (str_contains($sql, 'insert into "stock_ledger_entries"') && str_contains($sql, 'returning "id"')) {
+                $trace->writes[] = $sql;
+                $trace->beforeAfter = [$bindings[11], $bindings[12]];
+
+                return [(object) ['id' => 701]];
+            }
+            if (str_contains($sql, 'from "users"')) {
+                return [(object) $this->account()];
+            }
+            if (str_contains($sql, 'from "trade_order_documents"')) {
+                return [(object) [
+                    'order_key' => self::ORDER,
+                    'kind' => $kind->value,
+                    'supplier_id' => $kind === TradeOrderKind::Purchase ? 5 : null,
+                    'customer_id' => $kind === TradeOrderKind::Sales ? 5 : null,
+                    'warehouse_id' => 1,
+                    'state' => 'approved',
+                ]];
+            }
+            if (str_contains($sql, 'from "warehouse_assignments"')) {
+                return [(object) ['warehouse_id' => 1]];
+            }
+            if (str_contains($sql, 'from "warehouses"')) {
+                return [(object) ['id' => 1, 'is_active' => true]];
+            }
+            if (str_contains($sql, 'from "suppliers"') || str_contains($sql, 'from "customers"')) {
+                return [(object) ['id' => 5, 'is_active' => true]];
+            }
+            if (str_contains($sql, 'from "trade_fulfilment_drafts"')) {
+                return [(object) [
+                    'draft_key' => self::FULFILMENT,
+                    'order_key' => self::ORDER,
+                    'order_kind' => $kind->value,
+                    'warehouse_id' => 1,
+                    'state' => 'approved',
+                ]];
+            }
+            if (str_contains($sql, 'from "goods_receipt_postings"')) {
+                return [(object) ['receipt_version' => 3]];
+            }
+            if (str_contains($sql, 'from "sales_delivery_postings"')) {
+                return [(object) ['delivery_version' => 3]];
+            }
+            if (str_contains($sql, 'from "trade_fulfilment_draft_lines"')) {
+                return [(object) ['order_line_key' => self::LINE_1, 'product_id' => 10, 'quantity' => '10.000000']];
+            }
+            if (str_contains($sql, 'from "products"')) {
+                return [(object) ['id' => 10, 'is_active' => true]];
+            }
+            if (str_contains($sql, 'from "trade_return_drafts"')) {
+                return [(object) [
+                    'return_key' => $activeDoc->returnKey,
+                    'order_kind' => $activeDoc->orderKind->value,
+                    'fulfilment_key' => $activeDoc->fulfilmentKey,
+                    'fulfilment_version' => $activeDoc->fulfilmentVersion,
+                    'order_key' => $activeDoc->orderKey,
+                    'supplier_id' => $kind === TradeOrderKind::Purchase ? $activeDoc->partyId : null,
+                    'customer_id' => $kind === TradeOrderKind::Sales ? $activeDoc->partyId : null,
+                    'warehouse_id' => $activeDoc->warehouseId,
+                    'return_date' => $activeDoc->returnDate,
+                    'reason' => $activeDoc->reason,
+                    'creation_hash' => $snapshot['creation_hash'],
+                    'content_hash' => $snapshot['content_hash'],
+                    'approved_content_hash' => $snapshot['approved_content_hash'],
+                    'state' => $snapshot['state'],
+                    'version' => $snapshot['version'],
+                    'creator_id' => $snapshot['creator_id'],
+                    'last_editor_id' => $snapshot['last_editor_id'],
+                    'submitted_by' => $snapshot['submitted_by'],
+                    'approved_by' => $snapshot['approved_by'],
+                ]];
+            }
+            if (str_contains($sql, 'from "trade_return_draft_lines"')) {
+                if (str_contains($sql, 'group by "item"."order_line_key"')) {
+                    return [];
+                }
+
+                return [(object) [
+                    'order_line_key' => self::LINE_1,
+                    'product_id' => 10,
+                    'quantity' => '2.500000',
+                    'condition_note' => 'Torn box',
+                    'position' => 1,
+                ]];
+            }
+            if (str_contains($sql, 'from "stock_ledger_entries"')) {
+                if (str_contains($sql, 'group by "sle"."source_line"')) {
+                    if ($mode === 'sales_over_return') {
+                        return [(object) ['source_line' => self::LINE_1, 'returned_quantity' => '8.000000']];
+                    }
+                    if (in_array($mode, ['purchase_replay', 'sales_replay'], true)) {
+                        return [(object) ['source_line' => self::LINE_1, 'returned_quantity' => '2.500000']];
+                    }
+
+                    return [];
+                }
+                if (str_contains($sql, 'group by "product_id"')) {
+                    $balance = match ($mode) {
+                        'purchase_negative_stock' => '1.000000',
+                        'sales_fresh' => '5.000000',
+                        default => '10.000000',
+                    };
+
+                    return [(object) ['product_id' => 10, 'balance' => $balance]];
+                }
+                if (in_array($mode, ['purchase_replay', 'sales_replay'], true)) {
+                    return [(object) ['id' => 701, 'source_line' => self::LINE_1, 'request_hash' => $postingFingerprint]];
+                }
+
+                return [];
+            }
+            if (str_contains($sql, 'from "trade_return_postings"')) {
+                if (in_array($mode, ['purchase_replay', 'sales_replay', 'return_blocked'], true)) {
+                    return [(object) [
+                        'return_key' => self::RETURN_KEY,
+                        'return_version' => 3,
+                        'return_hash' => $activeDoc->workflow->contentHash,
+                    ]];
+                }
+
+                return [];
+            }
+
+            $trace->unexpected[] = $sql;
+            throw new RuntimeException('Unexpected return SQL: '.$sql);
+        };
+
+        $connection->method('select')->willReturnCallback($selectCallback);
+        $connection->method('selectFromWriteConnection')->willReturnCallback(
+            static fn (string $sql, array $bindings = []): array => $selectCallback($sql, $bindings, false),
+        );
+        $connection->method('affectingStatement')->willReturnCallback(static function (string $sql) use ($trace, $mode): int {
+            $trace->writes[] = $sql;
+
+            return $mode === 'create_replay' ? 0 : 1;
+        });
+        $connection->method('update')->willReturnCallback(static function (string $sql) use ($trace): int {
+            $trace->writes[] = $sql;
+
+            return 1;
+        });
+        $connection->method('delete')->willReturnCallback(static function (string $sql) use ($trace): int {
+            $trace->writes[] = $sql;
+
+            return 1;
+        });
+        $connection->method('insert')->willReturnCallback(static function (string $sql) use ($trace): bool {
+            $trace->writes[] = $sql;
+
+            return true;
+        });
+
+        $gate = $this->createMock(Gate::class);
+        $request = $this->request();
+        $gate->expects($this->exactly(2))->method('forUser')->with($request->user('web'))->willReturnSelf();
+        $gate->expects($this->exactly(2))->method('authorize')->willReturnCallback(static function (string $ability) use ($trace): Response {
+            $trace->abilities[] = $ability;
+
+            return Response::allow();
+        });
+
+        $policy = $this->createMock(StockPostingAuthorization::class);
+
+        return [new TradeReturnService($connection, $gate, $policy), $request, $trace];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function account(): array
+    {
+        return [
+            'id' => 9,
+            'account_state' => 'active',
+            'account_access_version' => 1,
+            'password' => 'synthetic-hash',
+            'two_factor_secret' => 'synthetic-ciphertext',
+            'two_factor_confirmed_at' => '2026-01-01',
+        ];
+    }
+
+    private function request(): Request
+    {
+        $account = $this->account();
+        $user = new User;
+        $user->setRawAttributes($account);
+        $request = new Request;
+        $request->setUserResolver(static fn (): User => $user);
+        $session = new Store('synthetic', new ArraySessionHandler(120), str_repeat('a', 40));
+        $session->put(VerifiedMfaSession::KEY, [
+            'user_id' => '9',
+            'session_id' => $session->getId(),
+            'fingerprint' => hash('sha256', serialize([
+                '9',
+                $account['account_access_version'],
+                $account['password'],
+                $account['two_factor_secret'],
+                $account['two_factor_confirmed_at'],
+            ])),
+        ]);
+        $request->setLaravelSession($session);
+
+        return $request;
+    }
+}

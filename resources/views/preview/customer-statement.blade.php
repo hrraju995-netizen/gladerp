@@ -1,0 +1,174 @@
+@extends('layouts.preview')
+@section('title', 'Customer Statement')
+@section('workspace-mode', 'Accounting')
+@section('workspace-footer', 'Accounts Receivable Subledger')
+@section('content')
+@php
+    $hasErpProfile = ($customer->company_name ?? null)
+        || ($customer->contact_person ?? null)
+        || ($customer->phone ?? null)
+        || ($customer->alt_phone ?? null)
+        || ($customer->email ?? null)
+        || ($customer->customer_group ?? null)
+        || ($customer->tax_id ?? null)
+        || ($customer->district ?? null)
+        || ($customer->area ?? null)
+        || ($customer->address ?? null)
+        || ($customer->shipping_address ?? null)
+        || ($customer->credit_limit_bdt ?? null) !== null
+        || ($customer->credit_days ?? null) !== null
+        || ($customer->salesperson ?? null)
+        || (((string) ($customer->opening_advance_bdt ?? '0.00')) !== '0.00')
+        || ($customer->notes ?? null);
+@endphp
+<section class="panel product-catalog">
+    <div class="catalog-header-actions">
+        <div>
+            <h2 style="margin:0 0 6px;">Customer Statement · {{ $customer->code }} — {{ $customer->name }}</h2>
+            <p style="margin:0;">Total posted invoices: <strong>{{ $total_invoiced_bdt }} BDT</strong> · Total settled: <strong>{{ $total_settled_bdt }} BDT</strong> · Closing receivable: <strong>{{ $closing_receivable_bdt }} BDT</strong></p>
+        </div>
+        @if(\Illuminate\Support\Facades\Route::has('catalog.customers.workspace'))
+            <a class="btn-secondary-link" href="{{ route('catalog.customers.workspace') }}">← Customers Directory</a>
+        @endif
+    </div>
+
+    @if($hasErpProfile)
+        <div class="import-step-card customer-statement-profile" role="region" aria-label="Customer ERP profile details">
+            <div class="import-step-header">
+                <h3>Customer ERP Profile</h3>
+                <div class="catalog-action-group">
+                    @if($customer->customer_group ?? null)
+                        <span class="subtle-tag">{{ $customer->customer_group }}</span>
+                    @endif
+                    @if(property_exists($customer, 'is_active'))
+                        <span class="status-pill {{ $customer->is_active ? 'status-pill-ok' : 'status-pill-warn' }}">{{ $customer->is_active ? 'Active' : 'Inactive' }}</span>
+                    @endif
+                </div>
+            </div>
+            <dl class="customer-detail-grid">
+                @if($customer->company_name ?? null)
+                    <div><dt>Company / Shop</dt><dd>{{ $customer->company_name }}</dd></div>
+                @endif
+                @if($customer->contact_person ?? null)
+                    <div><dt>Contact Person</dt><dd>{{ $customer->contact_person }}</dd></div>
+                @endif
+                @if($customer->phone ?? null)
+                    <div><dt>Phone / Mobile</dt><dd>{{ $customer->phone }}</dd></div>
+                @endif
+                @if($customer->alt_phone ?? null)
+                    <div><dt>Alt Phone / WhatsApp</dt><dd>{{ $customer->alt_phone }}</dd></div>
+                @endif
+                @if($customer->email ?? null)
+                    <div><dt>Email</dt><dd>{{ $customer->email }}</dd></div>
+                @endif
+                @if($customer->tax_id ?? null)
+                    <div><dt>BIN / TIN / Tax ID</dt><dd>{{ $customer->tax_id }}</dd></div>
+                @endif
+                @if(($customer->district ?? null) || ($customer->area ?? null))
+                    <div><dt>District / Area</dt><dd>{{ implode(' · ', array_filter([$customer->area ?? null, $customer->district ?? null])) }}</dd></div>
+                @endif
+                @if($customer->address ?? null)
+                    <div><dt>Billing Address</dt><dd>{{ $customer->address }}</dd></div>
+                @endif
+                @if($customer->shipping_address ?? null)
+                    <div><dt>Shipping Address</dt><dd>{{ $customer->shipping_address }}</dd></div>
+                @endif
+                @if(($customer->credit_limit_bdt ?? null) !== null)
+                    <div><dt>Credit Limit (BDT)</dt><dd>{{ number_format((float) $customer->credit_limit_bdt, 2, '.', '') }}</dd></div>
+                @endif
+                @if(($customer->credit_days ?? null) !== null)
+                    <div><dt>Credit Days</dt><dd>{{ $customer->credit_days }} days</dd></div>
+                @endif
+                @if($customer->salesperson ?? null)
+                    <div><dt>Salesperson / SR</dt><dd>{{ $customer->salesperson }}</dd></div>
+                @endif
+                @if(((string) ($customer->opening_advance_bdt ?? '0.00')) !== '0.00')
+                    <div><dt>Opening Advance (BDT)</dt><dd class="text-positive"><strong>{{ number_format((float) $customer->opening_advance_bdt, 2, '.', '') }} BDT</strong></dd></div>
+                @endif
+                @if($customer->notes ?? null)
+                    <div><dt>Notes / Remarks</dt><dd>{{ $customer->notes }}</dd></div>
+                @endif
+            </dl>
+        </div>
+    @endif
+
+    <div class="catalog-table-scroll" role="region" aria-label="Posted sales invoices and outstanding balances" tabindex="0">
+        <table>
+            <caption>Per-invoice receivable and current outstanding (BDT)</caption>
+            <thead>
+                <tr>
+                    <th scope="col">Sales Invoice</th>
+                    <th scope="col">Posted receivable (BDT)</th>
+                    <th scope="col">Settled (BDT)</th>
+                    <th scope="col">Invoice outstanding (BDT)</th>
+                </tr>
+            </thead>
+            <tbody>
+                @forelse($invoices as $invoiceKey => $invoiceSummary)
+                    <tr>
+                        <th scope="row"><code>{{ $invoiceKey }}</code></th>
+                        <td>{{ $invoiceSummary['invoiced_bdt'] }}</td>
+                        <td>{{ $invoiceSummary['settled_bdt'] }}</td>
+                        <td>{{ $invoiceSummary['outstanding_bdt'] }}</td>
+                    </tr>
+                @empty
+                    <tr><td colspan="4">No posted sales invoices or receipts recorded for this customer.</td></tr>
+                @endforelse
+            </tbody>
+        </table>
+    </div>
+
+    <div class="catalog-table-scroll" role="region" aria-label="Customer ledger movements" tabindex="0">
+        <table>
+            <caption>Posted General Ledger lines for this customer (BDT)</caption>
+            <thead>
+                <tr>
+                    <th scope="col">Journal entry</th>
+                    <th scope="col">Posting date</th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Source document</th>
+                    <th scope="col">Invoice reference</th>
+                    <th scope="col">Control account</th>
+                    <th scope="col">Debit (BDT)</th>
+                    <th scope="col">Credit (BDT)</th>
+                    <th scope="col">Running receivable (BDT)</th>
+                </tr>
+            </thead>
+            <tbody>
+                @forelse($lines as $line)
+                    <tr>
+                        <th scope="row">#{{ $line['entry_id'] }} · <code>{{ $line['entry_key'] }}</code></th>
+                        <td>{{ \Illuminate\Support\Carbon::parse($line['posting_date'])->format('d-m-Y') }}</td>
+                        <td>
+                            {{ ucfirst($line['kind']) }}
+                            @if($line['reverses_entry_id'] !== null)
+                                (reverses #{{ $line['reverses_entry_id'] }})
+                            @endif
+                        </td>
+                        <td>{{ $line['source_type'] }} · <code>{{ $line['source_id'] }}</code></td>
+                        <td>
+                            @if($line['invoice_key'] !== null)
+                                <code>{{ $line['invoice_key'] }}</code>
+                            @else
+                                <span class="subtle-tag">Opening Balance ({{ $line['source_id'] }})</span>
+                            @endif
+                        </td>
+                        <td>
+                            @if(\Illuminate\Support\Facades\Route::has('accounting.accounts.statement'))
+                                <a href="{{ route('accounting.accounts.statement', ['account' => $line['account_id']], false) }}">{{ $line['account_code'] }}</a>
+                            @else
+                                {{ $line['account_code'] }}
+                            @endif
+                        </td>
+                        <td>{{ $line['debit_bdt'] }}</td>
+                        <td>{{ $line['credit_bdt'] }}</td>
+                        <td>{{ $line['running_receivable_bdt'] }}</td>
+                    </tr>
+                @empty
+                    <tr><td colspan="9">No posted General Ledger entries for this customer.</td></tr>
+                @endforelse
+            </tbody>
+        </table>
+    </div>
+</section>
+@endsection

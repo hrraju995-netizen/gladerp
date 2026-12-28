@@ -1,0 +1,89 @@
+@extends('layouts.preview')
+@section('title', 'Supplier Statement')
+@section('workspace-mode', 'Accounting')
+@section('workspace-footer', 'Accounts Payable Subledger')
+@section('content')
+<section class="panel product-catalog">
+    <h2>Supplier Statement · {{ $supplier->code }} — {{ $supplier->name }}</h2>
+    <p>Current warehouse assignments only.</p>
+    @isset($control_balance_bdt)
+        <p>General Ledger · 2100 Supplier Payable for this supplier in assigned warehouses:
+            debit {{ $control_debit_bdt }} BDT · credit {{ $control_credit_bdt }} BDT · closing payable {{ $control_balance_bdt }} BDT.
+        </p>
+    @endisset
+    <p>Total posted bills: <strong>{{ $total_billed_bdt }} BDT</strong> · Total settled: <strong>{{ $total_settled_bdt }} BDT</strong> · Closing payable: <strong>{{ $closing_payable_bdt }} BDT</strong></p>
+
+    <div class="catalog-table-scroll" role="region" aria-label="Posted supplier bills and outstanding balances" tabindex="0">
+        <table>
+            <caption>Per-bill payable and current outstanding (BDT)</caption>
+            <thead>
+                <tr>
+                    <th scope="col">Supplier Bill</th>
+                    <th scope="col">Posted payable (BDT)</th>
+                    <th scope="col">Settled (BDT)</th>
+                    <th scope="col">Bill outstanding (BDT)</th>
+                </tr>
+            </thead>
+            <tbody>
+                @forelse($bills as $billKey => $billSummary)
+                    <tr>
+                        <th scope="row"><code>{{ $billKey }}</code></th>
+                        <td>{{ $billSummary['billed_bdt'] }}</td>
+                        <td>{{ $billSummary['settled_bdt'] }}</td>
+                        <td>{{ $billSummary['outstanding_bdt'] }}</td>
+                    </tr>
+                @empty
+                    <tr><td colspan="4">No posted bills or settlements recorded for this supplier.</td></tr>
+                @endforelse
+            </tbody>
+        </table>
+    </div>
+
+    <div class="catalog-table-scroll" role="region" aria-label="Supplier ledger movements" tabindex="0">
+        <table>
+            <caption>Posted General Ledger lines for this supplier (BDT)</caption>
+            <thead>
+                <tr>
+                    <th scope="col">Journal entry</th>
+                    <th scope="col">Posting date</th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Source document</th>
+                    <th scope="col">Bill reference</th>
+                    <th scope="col">Control account</th>
+                    <th scope="col">Debit (BDT)</th>
+                    <th scope="col">Credit (BDT)</th>
+                    <th scope="col">Running payable (BDT)</th>
+                </tr>
+            </thead>
+            <tbody>
+                @forelse($lines as $line)
+                    <tr>
+                        <th scope="row">#{{ $line['entry_id'] }} · <code>{{ $line['entry_key'] }}</code></th>
+                        <td>{{ \Illuminate\Support\Carbon::parse($line['posting_date'])->format('d-m-Y') }}</td>
+                        <td>
+                            {{ ucfirst($line['kind']) }}
+                            @if($line['reverses_entry_id'] !== null)
+                                (reverses #{{ $line['reverses_entry_id'] }})
+                            @endif
+                        </td>
+                        <td>{{ $line['source_type'] }} · <code>{{ $line['source_id'] }}</code></td>
+                        <td><code>{{ $line['bill_key'] }}</code></td>
+                        <td>
+                            @if(\Illuminate\Support\Facades\Route::has('accounting.accounts.statement'))
+                                <a href="{{ route('accounting.accounts.statement', ['account' => $line['account_id']], false) }}">{{ $line['account_code'] }}</a>
+                            @else
+                                {{ $line['account_code'] }}
+                            @endif
+                        </td>
+                        <td>{{ $line['debit_bdt'] }}</td>
+                        <td>{{ $line['credit_bdt'] }}</td>
+                        <td>{{ $line['running_payable_bdt'] }}</td>
+                    </tr>
+                @empty
+                    <tr><td colspan="9">No posted General Ledger entries for this supplier.</td></tr>
+                @endforelse
+            </tbody>
+        </table>
+    </div>
+</section>
+@endsection

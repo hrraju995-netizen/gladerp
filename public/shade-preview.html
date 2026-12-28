@@ -1,0 +1,1187 @@
+<!doctype html>
+<html lang="bn">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Shade ERP — Static preview</title>
+    <link rel="stylesheet" href="build/assets/app-BxI8SQqz.css">
+    <style>
+        html{scroll-behavior:smooth}body{margin:0}.static-header{padding:24px 5%;display:flex;gap:20px;align-items:center;justify-content:space-between;border-bottom:1px solid #ddd}.static-nav{display:flex;gap:20px;flex-wrap:wrap}.static-main{max-width:1200px;margin:auto;padding:32px 24px}.static-main section{scroll-margin-top:20px;margin-bottom:32px}.static-notice{background:#fff4d8;color:#594115;padding:16px;border-radius:12px;margin-bottom:24px}.static-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}.static-card{padding:24px;border:1px solid #dfe4e2;border-radius:16px;background:white}.static-card h2{font-size:22px;margin:0 0 12px}.static-card p{color:#52645c;line-height:1.7}.static-title{font-size:36px;line-height:1.2;margin:16px 0}.static-table{width:100%;border-collapse:collapse}.static-table th,.static-table td{text-align:left;padding:16px;border-bottom:1px solid #e5e7eb}.static-login{max-width:440px}.static-login label{display:block;margin-top:16px}.static-login input{display:block;width:100%;padding:12px;border:1px solid #ccd4cf;border-radius:8px;margin-top:6px}.static-login button{margin-top:20px;padding:12px 20px;background:#174e3a;color:white;border-radius:8px;opacity:.6}.static-muted{color:#607168;font-size:14px}@media(max-width:700px){.static-grid{grid-template-columns:1fr}.static-header{align-items:flex-start;flex-direction:column}.static-title{font-size:28px}.static-main{padding:24px 16px}}
+        .static-header .brand{color:#174e3a}
+        .draft-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}.draft-grid label{display:block;font-weight:600;margin:16px 0 6px}.draft-grid input{display:block;width:100%;box-sizing:border-box;padding:12px;border:1px solid #a5b8ad;border-radius:8px;background:white}.draft-grid input[aria-invalid=true]{border:2px solid #913729}.draft-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}.draft-actions button{padding:12px 16px;border:1px solid #a5b8ad;border-radius:8px;background:#edf5f0;color:#174e3a;cursor:pointer}.draft-actions button:disabled{background:#eee;color:#637168;cursor:not-allowed}.draft-output{padding:16px;background:#f2f6f4;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere}.draft-status{margin-top:16px;color:#52645c}.draft-grid h3{font-size:21px;margin:0 0 8px}.draft-grid .static-card{margin:0}@media(max-width:700px){.draft-grid{grid-template-columns:1fr}}
+        #accounts select{width:100%;padding:10px;border:1px solid #a5b8ad;border-radius:8px;background:white}
+        #supplier-reports{margin-top:24px}#supplier-reports[hidden]{display:none}#supplier-reports article{min-width:0}
+        #account-tree ul{padding-inline-start:1.25rem;border-inline-start:1px solid #ccd4cf}
+        #account-tree li{list-style:none;margin-block:.6rem;overflow-wrap:anywhere}
+        #account-tree summary{cursor:pointer;font-weight:600}
+        #journal fieldset{min-width:0;border:0;border-top:1px solid #ccd4cf;padding:12px 0}
+        #journal .line-fields{display:flex;gap:12px;align-items:end;flex-wrap:wrap}
+        #journal label{display:grid;gap:4px}
+        #journal select,#journal input,#journal button{padding:8px;border:1px solid #a5b8ad;border-radius:6px;max-width:100%}
+    </style>
+</head>
+<body>
+<header class="static-header"><a class="brand" href="#dashboard">Shade ERP</a><nav class="static-nav" aria-label="Preview sections"><a href="#dashboard">Dashboard</a><a href="#master-data">Master Data drafts</a><a href="#products">Products</a><a href="#warehouses">Warehouses</a><a href="#login">Login preview</a></nav></header>
+<main class="static-main">
+    <div class="static-notice"><strong>শুধু static UI preview।</strong> PHP, database, login বা email চালু নেই। কোনো তথ্য জমা বা সংরক্ষণ করা হয় না। এটি production ERP নয়।</div>
+    <section id="dashboard"><p class="eyebrow">SHADE ERP / WORKSPACE</p><h1 class="static-title">আপনার ব্যবসা, এক জায়গায়</h1><p>পণ্য, গুদাম ও হিসাবের কাজের জন্য তৈরি হচ্ছে Shade ERP।</p>
+        <div class="static-grid" style="margin-top:24px"><a class="static-card" href="#products"><h2>Products</h2><p>পণ্যের catalog ও পরিচয়</p><span class="static-muted">ডেটা সংযুক্ত নয় →</span></a><a class="static-card" href="#warehouses"><h2>Warehouses</h2><p>গুদামভিত্তিক তথ্য ও access</p><span class="static-muted">ডেটা সংযুক্ত নয় →</span></a><a class="static-card" href="#accounts"><h2>Accounting</h2><p>হিসাবের খাত তৈরি ও Chart of Accounts দেখুন</p></a></div>
+    </section>
+    <section id="accounts" aria-labelledby="accounts-heading">
+        <h2 class="static-title" id="accounts-heading">Chart of Accounts</h2>
+        <a href="#journal">Journal Entry খুলুন →</a>
+        <a href="#trial-balance">খসড়ার Trial Balance দেখুন →</a>
+        <a href="#profit-loss">লাভ-ক্ষতির হিসাব দেখুন →</a>
+        <a href="#cash-book">নগদ বই দেখুন →</a>
+        <a href="#cash-bank">নগদ ও ব্যাংকের সমন্বয় দেখুন →</a>
+        <a href="#balance-sheet">Balance Sheet দেখুন →</a>
+        <a href="#supplier-payment">Supplier Bill, Payment ও 2100 Ledger দেখুন →</a>
+        <p class="static-notice">নমুনা খাত দিয়ে কাঠামো সাজিয়ে দেখুন। আপনার যোগ করা খাত শুধু এই পেজে থাকবে। রিলোড করলে নমুনা অবস্থায় ফিরবে।</p>
+        <div class="draft-grid">
+            <form id="account-form" class="static-card">
+                <h3>Create Account</h3>
+                <label for="account-parent">কোন গ্রুপের অধীনে</label><select id="account-parent" required></select>
+                <label for="account-code">খাতের কোড</label><input id="account-code" required maxlength="32" autocomplete="off">
+                <label for="account-name">খাতের নাম</label><input id="account-name" required maxlength="120" autocomplete="off">
+                <label for="account-kind">ধরন</label>
+                <select id="account-kind"><option value="ledger">লেনদেনের খাত</option><option value="group">গ্রুপ — এর অধীনে আরও খাত থাকবে</option></select>
+                <div class="draft-actions"><button id="add-account" disabled>খাত যোগ করুন</button></div>
+                <p id="account-status" role="status"></p>
+            </form>
+            <article class="static-card"><h3>খাতের গাছ</h3><ul id="account-tree"></ul></article>
+        </div>
+        <noscript>খাত তৈরি ও গাছ দেখার জন্য JavaScript প্রয়োজন।</noscript>
+    </section>
+    <section id="supplier-payment" class="static-card" aria-labelledby="payment-heading">
+        <h2 id="payment-heading">Supplier Payment Voucher</h2>
+        <p>ডেমো সাপ্লাই · পণ্য কেনার নমুনা বিল DEMO-0026 · ৳১,০০০.০০</p>
+        <form id="payment-preview" class="draft-grid">
+            <div><label for="payment-source">দ্বিতীয় পেমেন্টের খাত</label>
+                <select id="payment-source"><option value="1110">1110 · নগদ</option><option value="1120" selected>1120 · ব্যাংক</option></select>
+                <label for="payment-amount">দ্বিতীয় পেমেন্টের পরিমাণ (BDT)</label>
+                <input id="payment-amount" inputmode="decimal" maxlength="16" required value="750.00">
+                <label><input id="payment-reversed" type="checkbox" style="display:inline;width:auto" checked> PAY-0027-এর রিভার্সালসহ হিসাব দেখান</label>
+                <label><input id="payment-replacement" type="checkbox" style="display:inline;width:auto" checked> রিভার্সালের পর PAY-0028 অন্তর্ভুক্ত করুন</label>
+                <label for="replacement-amount">PAY-0028 পেমেন্টের পরিমাণ (BDT)</label>
+                <input id="replacement-amount" inputmode="decimal" maxlength="16" required value="500.00">
+                <label><input id="payment-final" type="checkbox" style="display:inline;width:auto" checked> ১১ মার্চ ২০২৭ · PAY-0029 দিয়ে অবশিষ্ট বকেয়া ব্যাংক থেকে পরিশোধ দেখান</label>
+                <label><input id="reverse-final-payment" type="checkbox" style="display:inline;width:auto" checked> একই দিনে REV-0029 দিয়ে PAY-0029 রিভার্স দেখান</label>
+                <label><input id="pay-after-reversal" type="checkbox" style="display:inline;width:auto" checked> ১১ মার্চ · REV-0029-এর পর PAY-0030 দিয়ে বকেয়া পরিশোধ দেখান</label>
+                <label><input id="reverse-pay-0030" type="checkbox" style="display:inline;width:auto" checked> ১১ মার্চ · REV-0030 দিয়ে PAY-0030 রিভার্স দেখান</label>
+                <label><input id="pay-0031" type="checkbox" style="display:inline;width:auto" checked> ১১ মার্চ · REV-0030-এর পর PAY-0031 দিয়ে বকেয়া পরিশোধ দেখান</label>
+                <label><input id="reverse-pay-0031" type="checkbox" style="display:inline;width:auto" checked> ১১ মার্চ · REV-0031 দিয়ে PAY-0031 রিভার্স দেখান</label>
+                <label><input id="pay-0032" type="checkbox" style="display:inline;width:auto" checked> ১১ মার্চ · REV-0031-এর পর PAY-0032 দিয়ে বকেয়া পরিশোধ দেখান</label>
+                <label><input id="reverse-pay-0032" type="checkbox" style="display:inline;width:auto" checked> ১১ মার্চ · REV-0032 দিয়ে PAY-0032 রিভার্স দেখান</label>
+                <label><input id="pay-0033" type="checkbox" style="display:inline;width:auto" checked> ১১ মার্চ · REV-0032-এর পর PAY-0033 দিয়ে বকেয়া পরিশোধ দেখান</label>
+                <label><input id="reverse-pay-0033" type="checkbox" style="display:inline;width:auto" checked> ১১ মার্চ · REV-0033 দিয়ে PAY-0033 রিভার্স দেখান</label>
+                <label><input id="pay-0034" type="checkbox" style="display:inline;width:auto" checked> ১১ মার্চ · REV-0033-এর পর PAY-0034 দিয়ে বকেয়া পরিশোধ দেখান</label>
+                <label><input id="reverse-pay-0034" type="checkbox" style="display:inline;width:auto" checked> ১১ মার্চ · REV-0034 দিয়ে PAY-0034 রিভার্স দেখান</label>
+                <label><input id="pay-0035" type="checkbox" style="display:inline;width:auto" checked> ১১ মার্চ · REV-0034-এর পর PAY-0035 দিয়ে বকেয়া পরিশোধ দেখান</label>
+                <label><input id="reverse-pay-0035" type="checkbox" style="display:inline;width:auto" checked> ১১ মার্চ · REV-0035 দিয়ে PAY-0035 রিভার্স দেখান</label>
+                <label><input id="pay-0036" type="checkbox" style="display:inline;width:auto" checked> ১১ মার্চ · REV-0035-এর পর PAY-0036 দিয়ে বকেয়া পরিশোধ দেখান</label>
+                <div class="draft-actions"><button id="payment-review" disabled>হিসাব দেখুন</button></div>
+            </div>
+            <div><p>শুধু নমুনা হিসাব। ভাউচার পোস্ট বা টাকা পরিশোধ হবে না।</p><p id="payment-result" role="status"></p></div>
+        </form>
+        <div id="supplier-reports" class="draft-grid" hidden>
+            <article><h3>Supplier Statement</h3>
+                <p>DEMO-0026 · বিল <strong id="sample-billed"></strong></p>
+                <ul id="sample-payment-history"></ul>
+                <p>নিট পেমেন্ট <strong id="sample-paid"></strong></p>
+                <p>সরবরাহকারীর বকেয়া <strong id="sample-outstanding"></strong></p>
+                <a href="#supplier-ageing">ভাউচারভিত্তিক Supplier Ageing দেখুন →</a>
+            </article>
+            <article><h3>2100 General Ledger</h3>
+                <div style="overflow-x:auto"><table class="static-table">
+                    <caption>সরবরাহকারীর দেনা · নমুনা জার্নাল (BDT)</caption>
+                    <thead><tr><th scope="col">লেনদেন ও বিপরীত খাত</th><th scope="col">ডেবিট</th><th scope="col">ক্রেডিট</th></tr></thead>
+                    <tbody id="sample-ap-lines"></tbody>
+                </table></div>
+                <p>বকেয়া (ক্রেডিট জের) <strong id="sample-gl-balance"></strong></p>
+            </article>
+            <article id="supplier-bank"><h3>1120 ব্যাংক খাত</h3>
+                <div style="overflow-x:auto"><table class="static-table">
+                    <caption>DEMO-0026 · ব্যাংক ভাউচার (BDT)</caption>
+                    <thead><tr><th scope="col">ভাউচার</th><th scope="col">ডেবিট</th><th scope="col">ক্রেডিট</th></tr></thead>
+                    <tbody id="sample-bank-lines"></tbody>
+                </table></div>
+                <p>নিট ব্যাংক পেমেন্ট <strong id="sample-bank-net"></strong></p>
+                <a href="#supplier-cash-flow">Cash Flow Statement-এ মিলিয়ে দেখুন →</a>
+            </article>
+            <article id="supplier-trial" style="grid-column:1/-1"><h3>Trial Balance · বিল DEMO-0026</h3>
+                <div style="overflow-x:auto"><table class="static-table">
+                    <caption>এই বিল ও সংশ্লিষ্ট ভাউচারের হিসাব (BDT)</caption>
+                    <thead><tr><th scope="col">খাত</th><th scope="col">মোট ডেবিট</th><th scope="col">মোট ক্রেডিট</th><th scope="col">ডেবিট জের</th><th scope="col">ক্রেডিট জের</th></tr></thead>
+                    <tbody id="sample-trial-lines"></tbody>
+                    <tfoot><tr id="sample-trial-total"><th scope="row">সর্বমোট</th></tr></tfoot>
+                </table></div>
+                <a href="#supplier-balance-sheet">Balance Sheet-এ খাতগুলোর পরিবর্তন দেখুন →</a>
+            </article>
+            <article id="supplier-balance-sheet" style="grid-column:1/-1"><h3>Balance Sheet · বিল DEMO-0026</h3>
+                <p>শুধু এই বিল ও ভাউচারগুলোর প্রভাব দেখানো হয়েছে। প্রতিষ্ঠানের প্রারম্ভিক স্থিতি এখানে অন্তর্ভুক্ত নেই।</p>
+                <div style="overflow-x:auto"><table class="static-table">
+                    <caption>Trial Balance-এর জের ও Balance Sheet-এ পরিবর্তন (BDT)</caption>
+                    <thead><tr><th scope="col">খাত</th><th scope="col">শ্রেণি</th><th scope="col">Trial Balance জের</th><th scope="col">পরিবর্তন</th></tr></thead>
+                    <tbody id="sample-sheet-lines"></tbody>
+                </table></div>
+                <p id="sample-sheet-equation"></p>
+                <a href="#supplier-trial">Trial Balance-এর ডেবিট ও ক্রেডিট দেখুন →</a>
+                <a href="#supplier-profit-loss">Profit &amp; Loss দেখুন →</a>
+            </article>
+            <article id="supplier-profit-loss" style="grid-column:1/-1"><h3>Profit &amp; Loss · বিল DEMO-0026</h3>
+                <p>পণ্য এখনও মজুতে আছে। এই বিলে বিক্রয় বা বিক্রীত পণ্যের ব্যয়ের এন্ট্রি নেই। পেমেন্ট ও রিভার্সাল শুধু দেনা এবং নগদ বা ব্যাংক খাতে যায়।</p>
+                <dl>
+                    <dt>আয়</dt><dd id="sample-income"></dd>
+                    <dt>ব্যয়</dt><dd id="sample-expense"></dd>
+                    <dt>নিট লাভ</dt><dd><strong id="sample-profit"></strong></dd>
+                </dl>
+                <a href="#supplier-trial">Trial Balance দেখুন</a> · <a href="#supplier-balance-sheet">Balance Sheet-এ চলতি লাভ দেখুন</a>
+                · <a href="#supplier-cash-flow">Cash Flow Statement দেখুন</a>
+            </article>
+            <article id="supplier-cash-flow" style="grid-column:1/-1"><h3>Cash Flow Statement · বিল DEMO-0026</h3>
+                <div style="overflow-x:auto"><table class="static-table">
+                    <caption>অপারেটিং কার্যক্রম · সরবরাহকারীকে পণ্য বাবদ পেমেন্ট (BDT)</caption>
+                    <thead><tr><th scope="col">ভাউচার</th><th scope="col">খাত</th><th scope="col">বহির্গমন</th><th scope="col">রিভার্সালে ফেরত</th></tr></thead>
+                    <tbody id="sample-flow-lines"></tbody>
+                    <tfoot><tr><th scope="row" colspan="2">মোট</th><td id="sample-flow-out"></td><td id="sample-flow-in"></td></tr></tfoot>
+                </table></div>
+                <p>নিট অপারেটিং ক্যাশ আউটফ্লো <strong id="sample-operating-out"></strong></p>
+                <p id="sample-flow-reconciliation"></p>
+                <a href="#supplier-bank">1120 ব্যাংক খাতের ভাউচার দেখুন →</a>
+                · <a href="#supplier-ageing">Supplier Ageing দেখুন</a>
+            </article>
+            <article id="supplier-ageing" style="grid-column:1/-1"><h3>Supplier Ageing · বিল DEMO-0026</h3>
+                <label for="supplier-as-of">হিসাবের তারিখ</label>
+                <input id="supplier-as-of" type="date" min="2026-12-10" value="2027-03-11" required>
+                <p>এই বিলের সব প্রতিবেদনে নির্বাচিত দিনের শেষ পর্যন্ত লেনদেন দেখানো হয়।</p>
+                <p id="supplier-as-of-summary" role="status"></p>
+                <p>ডেমো সাপ্লাই · নমুনা বিল পোস্টের তারিখ ১০ ডিসেম্বর ২০২৬। বয়স বিল পোস্টের দিন থেকে গণনা করা হয়েছে।</p>
+                <div style="overflow-x:auto"><table class="static-table">
+                    <caption>প্রতিটি ভাউচারের পর বকেয়া ও একই সময়ের জের (BDT)</caption>
+                    <thead><tr><th scope="col">তারিখ ও ভাউচার</th><th scope="col">০–৩০ দিন</th><th scope="col">৩১–৬০ দিন</th><th scope="col">৬১–৯০ দিন</th><th scope="col">৯১+ দিন</th><th scope="col">মোট বকেয়া</th><th scope="col">Supplier Statement</th><th scope="col">2100 জের</th></tr></thead>
+                    <tbody id="sample-ageing-lines"></tbody>
+                    <tfoot><tr id="sample-ageing-closing"><th scope="row">নির্বাচিত দিনের শেষ জের</th></tr></tfoot>
+                </table></div>
+            </article>
+        </div>
+        <noscript>হিসাব দেখতে JavaScript চালু করুন।</noscript>
+    </section>
+    <section id="journal" class="static-card" aria-labelledby="journal-heading">
+        <h2 id="journal-heading">Journal Entry</h2>
+        <p>নমুনা সরবরাহকারী পেমেন্ট দিয়ে শুরু করুন, অথবা নিজের লাইন বসান। হিসাব শুধু এই পৃষ্ঠায় মিলিয়ে দেখা হবে।</p>
+        <a href="#accounts">খাতের তালিকা ও নতুন খাত</a>
+        <template id="journal-line">
+            <fieldset><legend></legend><div class="line-fields">
+                <label>হিসাবের খাত<select data-ledger required></select></label>
+                <label>ধরন<select data-side><option value="debit">ডেবিট</option><option value="credit">ক্রেডিট</option></select></label>
+                <label>অঙ্ক (BDT)<input data-amount required inputmode="decimal" maxlength="128" autocomplete="off"></label>
+                <button type="button" data-remove>লাইন সরান</button>
+            </div></fieldset>
+        </template>
+        <form id="journal-form">
+            <div id="journal-lines"></div>
+            <div class="draft-actions"><button type="button" id="journal-add" disabled>লাইন যোগ করুন</button>
+                <button id="journal-review" disabled>ডেবিট ও ক্রেডিট মেলান</button>
+                <button type="button" id="journal-save" disabled>ডেমো খসড়া রাখুন</button></div>
+            <p id="journal-status" role="status"></p>
+        </form>
+        <noscript>জার্নাল প্রিভিউ দেখতে JavaScript চালু করুন।</noscript>
+        <h3>এই পৃষ্ঠার খসড়া</h3>
+        <p class="static-muted">খসড়ার নম্বর খুললে সংরক্ষণের সময়কার লাইনগুলো দেখা যাবে। পেজ রিলোড করলে তালিকা মুছে যাবে।</p>
+        <p id="journal-empty">এখনও কোনো খসড়া রাখা হয়নি।</p>
+        <div id="journal-drafts"></div>
+        <a href="#trial-balance">খাতের ব্যালেন্স দেখুন →</a>
+    </section>
+    <section id="trial-balance" class="static-card" aria-labelledby="trial-heading">
+        <h2 id="trial-heading">Trial Balance · ডেমো খসড়া</h2>
+        <p>শুরুর ব্যালেন্স শূন্য। লেনদেনের কলামে এই পৃষ্ঠার সব সংরক্ষিত খসড়ার ডেবিট ও ক্রেডিট আলাদা যোগ করা হয়েছে। জের দেখায় দুই পাশ মেলানোর পর কত থাকে।</p>
+        <p id="trial-empty"><a href="#journal">Journal Entry</a> থেকে একটি মেলানো খসড়া রাখলে এখানে হিসাব দেখা যাবে।</p>
+        <div style="overflow-x:auto"><table id="trial-table" class="static-table" hidden>
+            <caption>Movement Trial Balance · খাতভিত্তিক লেনদেন ও শেষ জের (BDT)</caption>
+            <thead><tr><th scope="col">খাত</th><th scope="col">ডেবিট লেনদেন</th><th scope="col">ক্রেডিট লেনদেন</th><th scope="col">ডেবিট জের</th><th scope="col">ক্রেডিট জের</th></tr></thead>
+            <tbody></tbody>
+            <tfoot><tr><th scope="row">মোট</th><td id="movement-debit"></td><td id="movement-credit"></td><td id="trial-debit"></td><td id="trial-credit"></td></tr></tfoot>
+        </table></div>
+        <div id="account-statement" hidden>
+            <h3 id="statement-heading" tabindex="-1"></h3>
+            <div style="overflow-x:auto"><table class="static-table">
+                <caption>খসড়া রাখার ক্রমে লেনদেন ও চলতি ব্যালেন্স (BDT)</caption>
+                <thead><tr><th scope="col">জার্নাল ও লাইন</th><th scope="col">ডেবিট</th><th scope="col">ক্রেডিট</th><th scope="col">চলতি ব্যালেন্স</th></tr></thead>
+                <tbody id="statement-lines"></tbody>
+            </table></div>
+        </div>
+    </section>
+    <section id="cash-bank" class="static-card" aria-labelledby="cash-bank-heading">
+        <h2 id="cash-bank-heading">নগদ ও ব্যাংকের সমন্বয় · ডেমো খসড়া</h2>
+        <p>প্রতি জার্নালে 1100 গ্রুপের সব খাত মিলিয়ে নিট পরিবর্তন দেখানো হয়। নিজেদের খাতের মধ্যে স্থানান্তরে নিট পরিবর্তন শূন্য। শুরুর জের ০ টাকা।</p>
+        <p id="cash-bank-empty">নগদ বা ব্যাংকের জার্নাল খসড়া রাখলে এখানে হিসাব দেখা যাবে।</p>
+        <div id="cash-bank-report" hidden style="overflow-x:auto"><table class="static-table">
+            <caption>জার্নালভিত্তিক নগদ ও ব্যাংকের পরিবর্তন (BDT)</caption>
+            <thead><tr><th scope="col">খসড়া</th><th scope="col">নিট বৃদ্ধি</th><th scope="col">নিট হ্রাস</th><th scope="col">প্রবাহের শ্রেণি</th></tr></thead>
+            <tbody id="cash-bank-rows"></tbody>
+            <tfoot><tr><th scope="row">মোট</th><td id="cash-bank-in"></td><td id="cash-bank-out"></td><td></td></tr>
+                <tr><th scope="row">সম্মিলিত শেষ জের</th><td colspan="3" id="cash-bank-closing"></td></tr></tfoot>
+        </table>
+        <p>একটি উদ্দেশ্যের জন্য শ্রেণি বাছুন। একই দিকের প্রবাহ একাধিক উদ্দেশ্যে হলে ‘অঙ্ক ভাগ করুন’ বেছে পরিমাণ দিন। অবশিষ্ট অঙ্ক অশ্রেণিবদ্ধ থাকবে।</p>
+        <table class="static-table"><caption>শ্রেণিভিত্তিক নিট নগদ প্রবাহ (BDT)</caption>
+            <thead><tr><th scope="col">শ্রেণি</th><th scope="col">খসড়ার সংখ্যা</th><th scope="col">নিট প্রবাহ</th></tr></thead>
+            <tbody id="cash-flow-summary"></tbody>
+        </table></div>
+    </section>
+    <section id="cash-book" class="static-card" aria-labelledby="cash-heading">
+        <h2 id="cash-heading">নগদ বই · ডেমো খসড়া</h2>
+        <p>শুধু 1110 · হাতে নগদ খাতের হিসাব। শুরুর জের ০ টাকা।</p>
+        <p id="cash-empty">নগদ খাতে এখনও কোনো নমুনা লেনদেন রাখা হয়নি।</p>
+        <div id="cash-summary" hidden>
+            <table class="static-table"><caption>এই পৃষ্ঠার খসড়া অনুযায়ী নগদ (BDT)</caption>
+                <tbody>
+                    <tr><th scope="row">মোট প্রাপ্তি</th><td id="cash-in"></td></tr>
+                    <tr><th scope="row">মোট প্রদান</th><td id="cash-out"></td></tr>
+                    <tr><th scope="row">শেষ জের</th><td id="cash-closing"></td></tr>
+                </tbody>
+            </table>
+            <a href="#account-statement" id="cash-lines">প্রাপ্তি ও প্রদানের জার্নাল লাইন দেখুন →</a>
+        </div>
+    </section>
+    <section id="profit-loss" class="static-card" aria-labelledby="profit-heading">
+        <h2 id="profit-heading">Profit &amp; Loss · ডেমো খসড়া</h2>
+        <a href="#balance-sheet">Balance Sheet-এ চলতি লাভ-ক্ষতি দেখুন →</a>
+        <p>এই পৃষ্ঠায় রাখা সব খসড়ার আয় ও ব্যয়। কোনো অঙ্কের উৎস দেখতে <a href="#trial-balance">Trial Balance</a> থেকে সংশ্লিষ্ট খাত খুলুন।</p>
+        <p id="profit-empty">কোনো আয় বা ব্যয়ের খসড়া এখনও রাখা হয়নি।</p>
+        <div style="overflow-x:auto"><table id="profit-table" class="static-table" hidden>
+            <caption>খাতভিত্তিক আয় ও ব্যয় (BDT)</caption>
+            <thead><tr><th scope="col">খাত</th><th scope="col">আয়</th><th scope="col">ব্যয়</th></tr></thead>
+            <tbody></tbody>
+            <tfoot><tr><th scope="row">মোট</th><td id="income-total"></td><td id="expense-total"></td></tr>
+                <tr><th id="profit-label" scope="row">নিট ফল</th><td id="profit-total" colspan="2"></td></tr></tfoot>
+        </table></div>
+    </section>
+    <section id="balance-sheet" class="static-card" aria-labelledby="balance-heading">
+        <h2 id="balance-heading">Balance Sheet · ডেমো খসড়া</h2>
+        <p>শুরুর ব্যালেন্স শূন্য ধরে এই পৃষ্ঠার সব সংরক্ষিত খসড়ার হিসাব। চলতি লাভ মালিকানাস্বত্ব বাড়ায়, ক্ষতি কমায়।</p>
+        <p id="balance-empty"><a href="#journal">Journal Entry</a> থেকে একটি মেলানো খসড়া রাখলে ব্যালেন্স শিট দেখা যাবে।</p>
+        <div id="balance-report" hidden>
+            <div style="overflow-x:auto"><table class="static-table">
+                <caption>সম্পদ ও তার অর্থায়ন (BDT)</caption>
+                <thead><tr><th scope="col">বিভাগ</th><th scope="col">পরিমাণ</th></tr></thead>
+                <tbody>
+                    <tr><th scope="row">মোট সম্পদ</th><td id="bs-assets"></td></tr>
+                    <tr><th scope="row">মোট দায়</th><td id="bs-liabilities"></td></tr>
+                    <tr><th scope="row">মালিকানাস্বত্বের খাতসমূহ</th><td id="bs-equity"></td></tr>
+                    <tr><th scope="row"><a href="#profit-loss">চলতি লাভ / (ক্ষতি)</a></th><td id="bs-earnings"></td></tr>
+                    <tr><th scope="row">মোট মালিকানাস্বত্ব</th><td id="bs-total-equity"></td></tr>
+                    <tr><th scope="row">দায় ও মালিকানাস্বত্বের যোগফল</th><td id="bs-financing"></td></tr>
+                </tbody>
+                <tfoot><tr><th scope="row">পার্থক্য (সম্পদ − দায় ও মালিকানাস্বত্বের যোগফল)</th><td id="bs-difference"></td></tr></tfoot>
+            </table></div>
+            <a href="#trial-balance">খাতভিত্তিক অঙ্ক মিলিয়ে দেখুন →</a>
+        </div>
+    </section>
+    <section id="products" class="static-card"><h2>Products</h2><div style="overflow-x:auto"><table class="static-table"><caption class="static-muted">Catalog layout — বাস্তব পণ্য নেই</caption><thead><tr><th scope="col">Code</th><th scope="col">Product</th><th scope="col">Unit</th><th scope="col">Status</th></tr></thead><tbody><tr><td colspan="4">কোনো product record সংযুক্ত হয়নি।</td></tr></tbody></table></div></section>
+    <section id="warehouses" class="static-card"><h2>Warehouses</h2><p>অনুমোদিত গুদামের directory এখানে দেখা যাবে। বর্তমানে কোনো warehouse record বা access grant নেই।</p></section>
+    <section id="master-data" aria-labelledby="master-heading"><p class="eyebrow">MASTER DATA / ENTRY WORKSPACE</p><h2 id="master-heading" class="static-title">প্রথমে পরিচয়, তারপর লেনদেন</h2><p class="static-notice">এখানে synthetic draft লিখে review করতে পারবেন। শুধু browser memory-তে থাকবে; reload করলে মুছে যাবে। কোনো request, database save, stock বা হিসাব entry হবে না। বাস্তব ব্যক্তিগত তথ্য লিখবেন না।</p>
+        <div class="draft-grid">
+            <article class="static-card" data-static-draft="products"><h3>Product draft</h3><p>Code, name এবং একটি stockkeeping unit। Code uniqueness ও পুনর্ব্যবহার database integration-এ যাচাই হবে।</p><div data-draft-editor></div></article>
+            <article class="static-card" data-static-draft="warehouses"><h3>Warehouse draft</h3><p>Code ও name প্রয়োজন; address ঐচ্ছিক। কোনো warehouse assignment বা access grant তৈরি হবে না।</p><div data-draft-editor></div></article>
+            <article class="static-card" data-static-draft="customers"><h3>Customer draft</h3><p>প্রস্তাবিত contact fields। Opening due, credit limit ও payment terms এখানে নির্ধারিত নয়।</p><div data-draft-editor></div></article>
+            <article class="static-card" data-static-draft="suppliers"><h3>Supplier draft</h3><p>প্রস্তাবিত contact fields। Purchase invoice, opening due বা payment তৈরি হবে না।</p><div data-draft-editor></div></article>
+        </div><noscript>Draft editing-এর জন্য JavaScript প্রয়োজন। এই অবস্থায় কোনো তথ্য পাঠানো যাবে না।</noscript>
+    </section>
+    <section id="login" class="static-card static-login"><p class="eyebrow">PRESENTATION ONLY</p><h2>Sign in to Shade ERP</h2><p id="login-note">এখানে sign-in করা যাবে না। আসল email/password লিখবেন না।</p><label for="preview-email">Email address</label><input id="preview-email" type="email" disabled aria-describedby="login-note"><label for="preview-password">Password</label><input id="preview-password" type="password" disabled aria-describedby="login-note"><button type="button" disabled>Sign in — unavailable</button></section>
+    <footer class="static-muted">Static review snapshot · Phase 1: PENDING VERIFICATION — NOT PASSED OR ACCEPTED. মূল Laravel Blade screens আলাদা; এই ফাইল তাদের runtime rendering-এর প্রমাণ নয়।</footer>
+</main>
+<script>
+(() => {
+    const form = document.getElementById('payment-preview');
+    const result = document.getElementById('payment-result');
+    const amount = document.getElementById('payment-amount');
+    const source = document.getElementById('payment-source');
+    const reversal = document.getElementById('payment-reversed');
+    const replacement = document.getElementById('payment-replacement');
+    const billPaisa = 100000;
+    const firstPayment = {voucher: 'PAY-0026', account: '1120', paisa: 25000};
+    const outstandingPaisa = billPaisa - firstPayment.paisa;
+    const format = new Intl.NumberFormat('bn-BD', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    const reports = document.getElementById('supplier-reports');
+    const money = paisa => '৳' + format.format(paisa / 100);
+    const accountNames = {'1110': 'নগদ', '1120': 'ব্যাংক', '1210': 'মজুত পণ্য', '2100': 'সরবরাহকারীর দেনা'};
+    function groupAccountMovements(entries) {
+        const balances = new Map();
+        for (const {account, debit, credit} of entries) {
+            const balance = balances.get(account) ?? {debit: 0, credit: 0};
+            balance.debit += debit;
+            balance.credit += credit;
+            balances.set(account, balance);
+        }
+        return balances;
+    }
+    function renderTrialBalance(balances) {
+        const body = document.getElementById('sample-trial-lines');
+        body.replaceChildren();
+        const totals = [0, 0, 0, 0];
+        for (const account of [...balances.keys()].sort()) {
+            const {debit, credit} = balances.get(account);
+            const row = body.insertRow();
+            row.insertCell().textContent = account + ' · ' + accountNames[account];
+            [debit, credit, Math.max(0, debit - credit), Math.max(0, credit - debit)].forEach((value, index) => {
+                row.insertCell().textContent = money(value);
+                totals[index] += value;
+            });
+        }
+        const footer = document.getElementById('sample-trial-total');
+        footer.replaceChildren(footer.firstElementChild);
+        for (const total of totals) footer.insertCell().textContent = money(total);
+    }
+    function renderSupplierProfitLoss(balances) {
+        let income = 0;
+        let expense = 0;
+        for (const [account, {debit, credit}] of balances) {
+            if (account.startsWith('4')) income += credit - debit;
+            if (account.startsWith('5')) expense += debit - credit;
+        }
+        const earnings = income - expense;
+        document.getElementById('sample-income').textContent = money(income);
+        document.getElementById('sample-expense').textContent = money(expense);
+        document.getElementById('sample-profit').textContent = money(earnings);
+        return earnings;
+    }
+    function renderSupplierBalanceSheet(balances, earnings) {
+        const body = document.getElementById('sample-sheet-lines');
+        body.replaceChildren();
+        let assets = 0;
+        let liabilities = 0;
+        for (const account of [...balances.keys()].sort()) {
+            if (account.startsWith('4') || account.startsWith('5')) continue;
+            const {debit, credit} = balances.get(account);
+            const netDebit = debit - credit;
+            const isPayable = account === '2100';
+            const change = isPayable ? -netDebit : netDebit;
+            if (isPayable) liabilities += change;
+            else assets += change;
+            const row = body.insertRow();
+            row.insertCell().textContent = account + ' · ' + accountNames[account];
+            row.insertCell().textContent = isPayable ? 'দায়' : 'সম্পদ';
+            row.insertCell().textContent = money(Math.abs(netDebit)) + (netDebit > 0 ? ' ডেবিট' : netDebit < 0 ? ' ক্রেডিট' : '');
+            row.insertCell().textContent = money(Math.abs(change)) + (change > 0 ? ' বৃদ্ধি' : change < 0 ? ' হ্রাস' : ' (অপরিবর্তিত)');
+        }
+        document.getElementById('sample-sheet-equation').textContent =
+            'সম্পদের নিট পরিবর্তন ' + money(assets) + ' · দায়ের নিট পরিবর্তন ' + money(liabilities)
+            + ' · চলতি লাভ থেকে মূলধনের পরিবর্তন ' + money(earnings) + ' · দুই পাশের পার্থক্য ' + money(assets - liabilities - earnings);
+    }
+    function renderLedger(bodyId, entries) {
+        const rows = document.getElementById(bodyId);
+        rows.replaceChildren();
+        let netCredit = 0;
+        for (const entry of entries) {
+            const row = rows.insertRow();
+            row.insertCell().textContent = entry.label;
+            row.insertCell().textContent = money(entry.debit);
+            row.insertCell().textContent = money(entry.credit);
+            netCredit += entry.credit - entry.debit;
+        }
+        return netCredit;
+    }
+    function renderSupplierCashFlow(payments, bankLedgerNet) {
+        const rows = document.getElementById('sample-flow-lines');
+        rows.replaceChildren();
+        let outflow = 0;
+        let returned = 0;
+        let bankOutflow = 0;
+        for (const payment of payments) {
+            const paid = payment.reverses ? 0 : payment.paisa;
+            const refund = payment.reverses ? payment.paisa : 0;
+            outflow += paid;
+            returned += refund;
+            if (payment.account === '1120') bankOutflow += paid - refund;
+            const row = rows.insertRow();
+            row.insertCell().textContent = payment.reverses ? payment.voucher + ' · ' + payment.reverses + '-এর রিভার্সাল' : payment.voucher;
+            row.insertCell().textContent = payment.account + ' · ' + accountNames[payment.account];
+            row.insertCell().textContent = money(paid);
+            row.insertCell().textContent = money(refund);
+        }
+        document.getElementById('sample-flow-out').textContent = money(outflow);
+        document.getElementById('sample-flow-in').textContent = money(returned);
+        document.getElementById('sample-operating-out').textContent = money(outflow - returned);
+        document.getElementById('sample-flow-reconciliation').textContent =
+            'ব্যাংকের মাধ্যমে নিট আউটফ্লো ' + money(bankOutflow) + ' · 1120 খাতের নিট ক্রেডিট '
+            + money(bankLedgerNet) + ' · পার্থক্য ' + money(bankOutflow - bankLedgerNet);
+    }
+    const asOfInput = document.getElementById('supplier-as-of');
+    const asOfSummary = document.getElementById('supplier-as-of-summary');
+    const billDate = asOfInput.min;
+    const voucherDates = {'PAY-0026': '2026-12-11', 'PAY-0027': '2026-12-12', 'REV-0027': '2026-12-13', 'PAY-0028': '2026-12-14', 'PAY-0029': '2027-03-11', 'REV-0029': '2027-03-11', 'PAY-0030': '2027-03-11', 'REV-0030': '2027-03-11', 'PAY-0031': '2027-03-11', 'REV-0031': '2027-03-11', 'PAY-0032': '2027-03-11', 'REV-0032': '2027-03-11', 'PAY-0033': '2027-03-11'};
+    voucherDates['REV-0033'] = voucherDates['PAY-0033'];
+    voucherDates['PAY-0034'] = voucherDates['REV-0033'];
+    voucherDates['REV-0034'] = voucherDates['PAY-0034'];
+    voucherDates['PAY-0035'] = voucherDates['REV-0034'];
+    voucherDates['REV-0035'] = voucherDates['PAY-0035'];
+    voucherDates['PAY-0036'] = voucherDates['REV-0035'];
+    function ageingBucket(date) {
+        const age = (Date.parse(date) - Date.parse(billDate)) / 86400000;
+        return age <= 30 ? 0 : age <= 60 ? 1 : age <= 90 ? 2 : 3;
+    }
+    let reviewedAmount = Number(amount.defaultValue) * 100;
+    const replacementAmount = document.getElementById('replacement-amount');
+    const finalPayment = document.getElementById('payment-final');
+    const reverseFinalPayment = document.getElementById('reverse-final-payment');
+    const payAfterReversal = document.getElementById('pay-after-reversal');
+    const reversePay0030 = document.getElementById('reverse-pay-0030');
+    const pay0032 = document.getElementById('pay-0032');
+    const reversePay0032 = document.getElementById('reverse-pay-0032');
+    const pay0033 = document.getElementById('pay-0033');
+    const reversePay0033 = document.getElementById('reverse-pay-0033');
+    const pay0034 = document.getElementById('pay-0034');
+    const reversePay0034 = document.getElementById('reverse-pay-0034');
+    const pay0035 = document.getElementById('pay-0035');
+    const reversePay0035 = document.getElementById('reverse-pay-0035');
+    const pay0036 = document.getElementById('pay-0036');
+    const pay0031 = document.getElementById('pay-0031');
+    const reversePay0031 = document.getElementById('reverse-pay-0031');
+    let reviewedReplacement = Number(replacementAmount.defaultValue) * 100;
+    function renderPayment(paisa) {
+        const secondPayment = {voucher: 'PAY-0027', account: source.value, paisa};
+        const vouchers = [firstPayment, secondPayment];
+        if (reversal.checked) {
+            vouchers.push({...secondPayment, voucher: 'REV-0027', reverses: secondPayment.voucher});
+            if (replacement.checked) {
+                vouchers.push({voucher: 'PAY-0028', account: '1120', paisa: reviewedReplacement});
+                const remainingPaisa = outstandingPaisa - reviewedReplacement;
+                if (finalPayment.checked && remainingPaisa > 0) {
+                    const settlement = {voucher: 'PAY-0029', account: '1120', paisa: remainingPaisa};
+                    vouchers.push(settlement);
+                    if (reverseFinalPayment.checked) {
+                        vouchers.push({...settlement, voucher: 'REV-0029', reverses: settlement.voucher});
+                        if (payAfterReversal.checked) {
+                            const payment0030 = {...settlement, voucher: 'PAY-0030'};
+                            vouchers.push(payment0030);
+                            if (reversePay0030.checked) {
+                                vouchers.push({...payment0030, voucher: 'REV-0030', reverses: payment0030.voucher});
+                                if (pay0031.checked) {
+                                    const payment0031 = {...settlement, voucher: 'PAY-0031'};
+                                    vouchers.push(payment0031);
+                                    if (reversePay0031.checked) {
+                                        vouchers.push({...payment0031, voucher: 'REV-0031', reverses: payment0031.voucher});
+                                        if (pay0032.checked) {
+                                            const payment0032 = {...settlement, voucher: 'PAY-0032'};
+                                            vouchers.push(payment0032);
+                                            if (reversePay0032.checked) {
+                                                vouchers.push({...payment0032, voucher: 'REV-0032', reverses: payment0032.voucher});
+                                                if (pay0033.checked) {
+                                                    const payment0033 = {...settlement, voucher: 'PAY-0033'};
+                                                    vouchers.push(payment0033);
+                                                    if (reversePay0033.checked) {
+                                                        vouchers.push({...payment0033, voucher: 'REV-0033', reverses: payment0033.voucher});
+                                                        if (pay0034.checked) {
+                                                            const payment0034 = {...settlement, voucher: 'PAY-0034'};
+                                                            vouchers.push(payment0034);
+                                                            if (reversePay0034.checked) {
+                                                                vouchers.push({...payment0034, voucher: 'REV-0034', reverses: payment0034.voucher});
+                                                                if (pay0035.checked) {
+                                                                    const payment0035 = {...settlement, voucher: 'PAY-0035'};
+                                                                    vouchers.push(payment0035);
+                                                                    if (reversePay0035.checked) {
+                                                                        vouchers.push({...payment0035, voucher: 'REV-0035', reverses: payment0035.voucher});
+                                                                        if (pay0036.checked) {
+                                                                            vouchers.push({...settlement, voucher: 'PAY-0036'});
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        const payments = vouchers.filter(payment => Date.parse(voucherDates[payment.voucher]) <= Date.parse(asOfInput.value));
+        const entries = [
+            {account: '2100', label: 'বিল DEMO-0026 · 1210 মজুত পণ্য', debit: 0, credit: billPaisa},
+            {account: '1210', label: 'বিল DEMO-0026', debit: billPaisa, credit: 0},
+        ];
+        const history = document.getElementById('sample-payment-history');
+        history.replaceChildren();
+        const ageingRows = document.getElementById('sample-ageing-lines');
+        ageingRows.replaceChildren();
+        let paidPaisa = 0;
+        for (const payment of payments) {
+            const movement = payment.reverses ? -payment.paisa : payment.paisa;
+            const label = payment.reverses
+                ? payment.voucher + ' · ' + payment.reverses + '-এর রিভার্সাল'
+                : 'পেমেন্ট ' + payment.voucher;
+            paidPaisa += movement;
+            const line = document.createElement('li');
+            line.textContent = label + ' · ' + money(payment.paisa) + ' · বাকি ' + money(billPaisa - paidPaisa);
+            history.append(line);
+            const debit = Math.max(0, movement);
+            const credit = Math.max(0, -movement);
+            const accountLabel = payment.account + ' · ' + accountNames[payment.account];
+            entries.push({account: '2100', label: label + ' · ' + accountLabel, debit, credit});
+            entries.push({account: payment.account, label, debit: credit, credit: debit});
+            const asOf = voucherDates[payment.voucher];
+            const buckets = [0, 0, 0, 0];
+            const statementBalance = billPaisa - paidPaisa;
+            buckets[ageingBucket(asOf)] = statementBalance;
+            const payable = groupAccountMovements(entries).get('2100');
+            const ageingRow = ageingRows.insertRow();
+            ageingRow.insertCell().textContent = asOf + ' · ' + label;
+            for (const value of [...buckets, buckets.reduce((sum, balance) => sum + balance, 0), statementBalance, payable.credit - payable.debit]) {
+                ageingRow.insertCell().textContent = money(value);
+            }
+        }
+        document.getElementById('sample-billed').textContent = money(billPaisa);
+        document.getElementById('sample-paid').textContent = money(paidPaisa);
+        document.getElementById('sample-outstanding').textContent = money(billPaisa - paidPaisa);
+        const payableNet = renderLedger('sample-ap-lines', entries.filter(line => line.account === '2100'));
+        document.getElementById('sample-gl-balance').textContent = money(payableNet);
+        const openAmount = billPaisa - paidPaisa;
+        const selectedBucket = ageingBucket(asOfInput.value);
+        const closingBuckets = [0, 0, 0, 0];
+        closingBuckets[selectedBucket] = openAmount;
+        const closingRow = document.getElementById('sample-ageing-closing');
+        closingRow.replaceChildren(closingRow.firstElementChild);
+        for (const value of [...closingBuckets, openAmount, openAmount, payableNet]) {
+            closingRow.insertCell().textContent = money(value);
+        }
+        const bucketLabel = ['০–৩০ দিন', '৩১–৬০ দিন', '৬১–৯০ দিন', '৯১+ দিন'][selectedBucket];
+        asOfSummary.textContent = asOfInput.value + ' · Ageing বকেয়া ' + money(openAmount)
+            + (openAmount ? ' (' + bucketLabel + ')' : '') + ' · Supplier Statement ' + money(openAmount) + ' · 2100 জের ' + money(payableNet);
+        const bankLedgerNet = renderLedger('sample-bank-lines', entries.filter(line => line.account === '1120'));
+        document.getElementById('sample-bank-net').textContent = money(bankLedgerNet);
+        renderSupplierCashFlow(payments, bankLedgerNet);
+        const balances = groupAccountMovements(entries);
+        renderTrialBalance(balances);
+        const earnings = renderSupplierProfitLoss(balances);
+        renderSupplierBalanceSheet(balances, earnings);
+        reports.hidden = false;
+    }
+    form.addEventListener('input', () => {
+        replacement.disabled = !reversal.checked;
+        if (replacement.disabled) replacement.checked = false;
+        replacementAmount.disabled = !replacement.checked;
+        finalPayment.disabled = !replacement.checked;
+        if (finalPayment.disabled) finalPayment.checked = false;
+        reverseFinalPayment.disabled = !finalPayment.checked;
+        if (reverseFinalPayment.disabled) reverseFinalPayment.checked = false;
+        payAfterReversal.disabled = !reverseFinalPayment.checked;
+        if (payAfterReversal.disabled) payAfterReversal.checked = false;
+        reversePay0030.disabled = !payAfterReversal.checked;
+        if (reversePay0030.disabled) reversePay0030.checked = false;
+        pay0031.disabled = !reversePay0030.checked;
+        if (pay0031.disabled) pay0031.checked = false;
+        reversePay0031.disabled = !pay0031.checked;
+        if (reversePay0031.disabled) reversePay0031.checked = false;
+        pay0032.disabled = !reversePay0031.checked;
+        if (pay0032.disabled) pay0032.checked = false;
+        reversePay0032.disabled = !pay0032.checked;
+        if (reversePay0032.disabled) reversePay0032.checked = false;
+        pay0033.disabled = !reversePay0032.checked;
+        if (pay0033.disabled) pay0033.checked = false;
+        reversePay0033.disabled = !pay0033.checked;
+        if (reversePay0033.disabled) reversePay0033.checked = false;
+        pay0034.disabled = !reversePay0033.checked;
+        if (pay0034.disabled) pay0034.checked = false;
+        reversePay0034.disabled = !pay0034.checked;
+        if (reversePay0034.disabled) reversePay0034.checked = false;
+        pay0035.disabled = !reversePay0034.checked;
+        if (pay0035.disabled) pay0035.checked = false;
+        reversePay0035.disabled = !pay0035.checked;
+        if (reversePay0035.disabled) reversePay0035.checked = false;
+        pay0036.disabled = !reversePay0035.checked;
+        if (pay0036.disabled) pay0036.checked = false;
+        reports.hidden = true;
+        result.textContent = 'পরিবর্তিত অঙ্ক দেখতে হিসাব দেখুন চাপুন।';
+    });
+    function readPaymentAmount(field, label) {
+        const parts = /^([0-9]{1,5})(?:\.([0-9]{1,2}))?$/.exec(field.value.trim().replace(/[০-৯]/g, digit => '০১২৩৪৫৬৭৮৯'.indexOf(digit)));
+        const paisa = parts ? Number(parts[1]) * 100 + Number((parts[2] || '').padEnd(2, '0')) : 0;
+        if (paisa <= 0 || paisa > outstandingPaisa) {
+            reports.hidden = true;
+            result.textContent = label + ' পেমেন্টে ৳০.০১ থেকে ' + money(outstandingPaisa) + ' পর্যন্ত লিখুন। দশমিকের পরে সর্বোচ্চ দুই ঘর দিন।';
+            field.focus();
+            return null;
+        }
+        return paisa;
+    }
+    form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const paisa = readPaymentAmount(amount, 'PAY-0027');
+        if (paisa === null) return;
+        const nextReplacement = replacement.checked ? readPaymentAmount(replacementAmount, 'PAY-0028') : 0;
+        if (nextReplacement === null) return;
+        reviewedReplacement = nextReplacement;
+        reviewedAmount = paisa;
+        if (!asOfInput.validity.valid) asOfInput.value = asOfInput.defaultValue;
+        renderPayment(reviewedAmount);
+        result.textContent = 'নমুনা প্রতিবেদনগুলো হালনাগাদ হয়েছে।';
+    });
+    document.getElementById('payment-review').disabled = false;
+    asOfInput.addEventListener('change', () => {
+        if (!asOfInput.reportValidity()) {
+            asOfInput.value = asOfInput.defaultValue;
+        }
+        renderPayment(reviewedAmount);
+    });
+    renderPayment(reviewedAmount);
+})();
+(() => {
+    const tree = document.getElementById('account-tree');
+    const parentSelect = document.getElementById('account-parent');
+    const codeInput = document.getElementById('account-code');
+    const nameInput = document.getElementById('account-name');
+    const groups = new Map();
+    const codes = new Set();
+    const ledgers = new Map();
+    const accountRoots = new Map();
+    const cashBankAccounts = new Set();
+    const lines = document.getElementById('journal-lines');
+
+    function addAccount(parent, code, name, kind) {
+        accountRoots.set(code, parent === null ? code : accountRoots.get(parent));
+        if (code === '1100' || cashBankAccounts.has(parent)) cashBankAccounts.add(code);
+        const label = code + ' · ' + name;
+        const item = document.createElement('li');
+        if (kind === 'group') {
+            const details = document.createElement('details');
+            const summary = document.createElement('summary');
+            const children = document.createElement('ul');
+            summary.textContent = label;
+            details.append(summary, children);
+            details.open = true;
+            item.append(details);
+            groups.set(code, children);
+            parentSelect.add(new Option(label, code));
+        } else {
+            item.textContent = label;
+            ledgers.set(code, label);
+            for (const select of lines.querySelectorAll('[data-ledger]')) {
+                select.add(new Option(label, code));
+            }
+        }
+        (parent === null ? tree : groups.get(parent)).append(item);
+        codes.add(code.toLowerCase());
+    }
+
+    for (const [code, name] of [['1000','সম্পদ'], ['2000','দায়'], ['3000','মালিকানাস্বত্ব'], ['4000','আয়'], ['5000','ব্যয়']]) {
+        addAccount(null, code, name, 'group');
+    }
+    addAccount('1000', '1100', 'নগদ ও ব্যাংক', 'group');
+    addAccount('1100', '1110', 'হাতে নগদ', 'ledger');
+    addAccount('1100', '1120', 'ব্যাংক চলতি হিসাব–১', 'ledger');
+    addAccount('1000', '1200', 'মজুত', 'group');
+    addAccount('1200', '1210', 'পণ্য মজুত', 'ledger');
+    addAccount('2000', '2100', 'সরবরাহকারীর দেনা', 'ledger');
+    addAccount('4000', '4100', 'বিক্রয় আয়', 'ledger');
+    addAccount('5000', '5100', 'অফিস ব্যয়', 'ledger');
+
+    for (const input of [codeInput, nameInput]) {
+        input.addEventListener('input', () => input.setCustomValidity(''));
+    }
+    document.getElementById('account-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        const code = codeInput.value.trim();
+        const name = nameInput.value.trim();
+        if (!groups.has(parentSelect.value)) return;
+        codeInput.setCustomValidity(!code ? 'খাতের কোড লিখুন।' : codes.has(code.toLowerCase()) ? 'এই কোডটি ইতিমধ্যে রয়েছে।' : '');
+        nameInput.setCustomValidity(name ? '' : 'খাতের নাম লিখুন।');
+        if (!event.currentTarget.reportValidity()) return;
+        addAccount(parentSelect.value, code, name, document.getElementById('account-kind').value);
+        let branch = groups.get(parentSelect.value).closest('details');
+        while (branch) {
+            branch.open = true;
+            branch = branch.parentElement.closest('details');
+        }
+        document.getElementById('account-status').textContent = code + ' · ' + name + ' যোগ হয়েছে।';
+        codeInput.value = '';
+        nameInput.value = '';
+        codeInput.focus();
+    });
+    document.getElementById('add-account').disabled = false;
+
+    const status = document.getElementById('journal-status');
+    const addLine = document.getElementById('journal-add');
+    const saveDraft = document.getElementById('journal-save');
+    const draftList = document.getElementById('journal-drafts');
+    let reviewed = null;
+    let savedNumber = null;
+    const trialBalances = new Map();
+    let cashBankIn = 0n;
+    let cashBankOut = 0n;
+    const flowCategories = new Map([['pending', 'অশ্রেণিবদ্ধ'], ['operating', 'পরিচালন'], ['investing', 'বিনিয়োগ'], ['financing', 'অর্থায়ন']]);
+    const cashFlows = [];
+    function addFlowEditor(cell, number, change) {
+        const scale = Math.max(2, trialScale);
+        const amount = change * 10n ** BigInt(scale - trialScale);
+        const magnitude = amount < 0n ? -amount : amount;
+        const flow = {number, scale, portions: new Map([['pending', amount]])};
+        cashFlows.push(flow);
+        const select = document.createElement('select');
+        select.setAttribute('aria-label', 'খসড়া #' + number + ' নগদ প্রবাহের শ্রেণি');
+        const editor = document.createElement('fieldset');
+        editor.hidden = true;
+        const legend = document.createElement('legend');
+        legend.textContent = 'খসড়া #' + number + ' · ভাগের পরিমাণ (BDT)';
+        editor.append(legend);
+        const inputs = new Map();
+        for (const [key, label] of flowCategories) {
+            select.add(new Option(label, key));
+            if (key === 'pending') continue;
+            const field = document.createElement('label');
+            field.textContent = label + ' ';
+            const input = document.createElement('input');
+            input.inputMode = 'decimal';
+            input.maxLength = 130;
+            field.append(input);
+            editor.append(field);
+            inputs.set(key, input);
+        }
+        select.add(new Option('অঙ্ক ভাগ করুন', 'split'));
+        const apply = document.createElement('button');
+        apply.type = 'button';
+        apply.textContent = 'ভাগ প্রয়োগ করুন';
+        const status = document.createElement('p');
+        status.setAttribute('role', 'status');
+        editor.append(apply, status);
+        select.addEventListener('change', () => {
+            editor.hidden = select.value !== 'split';
+            status.textContent = '';
+            if (editor.hidden) {
+                flow.portions = new Map([[select.value, amount]]);
+                renderFlowSummary();
+            } else {
+                for (const [key, input] of inputs) {
+                    const saved = flow.portions.get(key) ?? 0n;
+                    input.value = saved === 0n ? '' : formatAmount(saved < 0n ? -saved : saved, scale);
+                }
+            }
+        });
+        apply.addEventListener('click', () => {
+            const portions = new Map();
+            let remaining = magnitude;
+            for (const [key, input] of inputs) {
+                const value = input.value.trim().replace(/[০-৯]/g, digit => '০১২৩৪৫৬৭৮৯'.indexOf(digit));
+                if (!value) continue;
+                const parts = /^(\d+)(?:\.(\d+))?$/.exec(value);
+                if (!parts || (parts[2] || '').length > scale) {
+                    status.textContent = 'শূন্য বা ধনাত্মক অঙ্ক লিখুন। সর্বোচ্চ দশমিক ঘর: ' + scale;
+                    input.focus();
+                    return;
+                }
+                const units = BigInt(parts[1] + (parts[2] || '').padEnd(scale, '0'));
+                remaining -= units;
+                if (remaining < 0n) {
+                    status.textContent = 'ভাগের যোগফল খসড়ার নিট অঙ্ক ছাড়িয়েছে। আগের হিসাব বহাল আছে।';
+                    return;
+                }
+                portions.set(key, amount < 0n ? -units : units);
+            }
+            portions.set('pending', amount < 0n ? -remaining : remaining);
+            flow.portions = portions;
+            renderFlowSummary();
+            status.textContent = 'ভাগ প্রয়োগ হয়েছে। অশ্রেণিবদ্ধ: ' + formatAmount(remaining, scale) + ' BDT।';
+        });
+        cell.append(select, editor);
+    }
+    function renderFlowSummary() {
+        const scale = Math.max(2, trialScale);
+        const body = document.getElementById('cash-flow-summary');
+        const expanded = new Set(Array.from(body.querySelectorAll('details[open]'), detail => detail.dataset.category));
+        body.replaceChildren();
+        for (const [category, label] of flowCategories) {
+            let net = 0n;
+            const sources = document.createElement('ul');
+            for (const flow of cashFlows) {
+                const portion = flow.portions.get(category) ?? 0n;
+                if (portion === 0n) continue;
+                net += portion * 10n ** BigInt(scale - flow.scale);
+                const item = document.createElement('li');
+                const link = document.createElement('a');
+                link.href = '#journal-draft-' + flow.number;
+                link.textContent = 'খসড়া #' + flow.number;
+                link.addEventListener('click', () => { document.getElementById('journal-draft-' + flow.number).open = true; });
+                item.append(link, ' · ' + formatAmount(portion, flow.scale) + ' BDT');
+                sources.append(item);
+            }
+            const row = body.insertRow();
+            const heading = document.createElement('th');
+            heading.scope = 'row';
+            heading.textContent = label;
+            row.append(heading);
+            const sourceCell = row.insertCell();
+            if (sources.childElementCount) {
+                const detail = document.createElement('details');
+                detail.dataset.category = category;
+                detail.open = expanded.has(category);
+                const summary = document.createElement('summary');
+                summary.textContent = sources.childElementCount + 'টি খসড়া';
+                summary.setAttribute('aria-label', label + ' · ' + summary.textContent);
+                detail.append(summary, sources);
+                sourceCell.append(detail);
+            } else {
+                sourceCell.textContent = '0';
+            }
+            row.insertCell().textContent = formatAmount(net, scale);
+        }
+    }
+    const statementLines = new Map();
+    let selectedAccount = null;
+    let trialScale = 0;
+    function formatAmount(units, scale) {
+        const digits = (units < 0n ? -units : units).toString().padStart(scale + 1, '0');
+        return (units < 0n ? '-' : '') + (scale ? digits.slice(0, -scale) + '.' + digits.slice(-scale) : digits);
+    }
+    function renderProfitLoss() {
+        const table = document.getElementById('profit-table');
+        const body = table.tBodies[0];
+        body.replaceChildren();
+        let income = 0n;
+        let expense = 0n;
+        for (const [code, balance] of trialBalances) {
+            const root = accountRoots.get(code);
+            if (root !== '4000' && root !== '5000') continue;
+            const row = body.insertRow();
+            const heading = document.createElement('th');
+            heading.scope = 'row';
+            heading.textContent = ledgers.get(code);
+            row.append(heading);
+            const isIncome = root === '4000';
+            row.insertCell().textContent = isIncome ? formatAmount(-balance, trialScale) : '—';
+            row.insertCell().textContent = isIncome ? '—' : formatAmount(balance, trialScale);
+            if (isIncome) income -= balance;
+            else expense += balance;
+        }
+        const net = income - expense;
+        document.getElementById('income-total').textContent = formatAmount(income, trialScale);
+        document.getElementById('expense-total').textContent = formatAmount(expense, trialScale);
+        document.getElementById('profit-label').textContent = net < 0n ? 'নিট ক্ষতি' : net > 0n ? 'নিট লাভ' : 'লাভ-ক্ষতি সমান';
+        document.getElementById('profit-total').textContent = formatAmount(net < 0n ? -net : net, trialScale);
+        table.hidden = body.rows.length === 0;
+        document.getElementById('profit-empty').hidden = !table.hidden;
+        return net;
+    }
+    function renderBalanceSheet(earnings) {
+        let assets = 0n;
+        let liabilities = 0n;
+        let equity = 0n;
+        for (const [code, balance] of trialBalances) {
+            switch (accountRoots.get(code)) {
+                case '1000': assets += balance; break;
+                case '2000': liabilities -= balance; break;
+                case '3000': equity -= balance; break;
+            }
+        }
+        const totalEquity = equity + earnings;
+        const financing = liabilities + totalEquity;
+        const amounts = {
+            'bs-assets': assets, 'bs-liabilities': liabilities, 'bs-equity': equity,
+            'bs-earnings': earnings, 'bs-total-equity': totalEquity,
+            'bs-financing': financing, 'bs-difference': assets - financing
+        };
+        for (const [id, amount] of Object.entries(amounts)) {
+            document.getElementById(id).textContent = formatAmount(amount, trialScale);
+        }
+        document.getElementById('balance-empty').hidden = true;
+        document.getElementById('balance-report').hidden = false;
+    }
+    function renderStatement(code) {
+        selectedAccount = code;
+        document.getElementById('statement-heading').textContent = 'Account Statement · ' + ledgers.get(code);
+        const body = document.getElementById('statement-lines');
+        body.replaceChildren();
+        for (const item of statementLines.get(code)) {
+            const row = body.insertRow();
+            const link = document.createElement('a');
+            link.href = '#journal-draft-' + item.number;
+            link.textContent = 'খসড়া #' + item.number + ' · লাইন ' + item.line;
+            link.addEventListener('click', () => { document.getElementById('journal-draft-' + item.number).open = true; });
+            row.insertCell().append(link);
+            row.insertCell().textContent = item.side === 'debit' ? item.amount : '—';
+            row.insertCell().textContent = item.side === 'credit' ? item.amount : '—';
+            row.insertCell().textContent = item.balance;
+        }
+        document.getElementById('account-statement').hidden = false;
+    }
+    function includeTrialDraft(entries, scale, number) {
+        if (scale > trialScale) {
+            const factor = 10n ** BigInt(scale - trialScale);
+            for (const [code, balance] of trialBalances) trialBalances.set(code, balance * factor);
+            cashBankIn *= factor;
+            cashBankOut *= factor;
+            trialScale = scale;
+        }
+        let cashBankChange = null;
+        for (const [index, entry] of entries.entries()) {
+            const amount = BigInt(entry.whole + entry.fraction.padEnd(trialScale, '0'));
+            const signedAmount = entry.side === 'debit' ? amount : -amount;
+            if (cashBankAccounts.has(entry.code)) cashBankChange = (cashBankChange ?? 0n) + signedAmount;
+            const balance = (trialBalances.get(entry.code) ?? 0n) + signedAmount;
+            trialBalances.set(entry.code, balance);
+            if (!statementLines.has(entry.code)) statementLines.set(entry.code, []);
+            statementLines.get(entry.code).push({
+                number, line: index + 1, side: entry.side, amount: entry.amount,
+                balance: formatAmount(balance < 0n ? -balance : balance, trialScale)
+                    + (balance < 0n ? ' ক্রেডিট' : balance > 0n ? ' ডেবিট' : '')
+            });
+        }
+        if (cashBankChange !== null) {
+            const increase = cashBankChange > 0n ? cashBankChange : 0n;
+            const decrease = cashBankChange < 0n ? -cashBankChange : 0n;
+            const row = document.getElementById('cash-bank-rows').insertRow();
+            row.insertCell().textContent = 'খসড়া #' + number;
+            row.insertCell().textContent = formatAmount(increase, trialScale);
+            row.insertCell().textContent = formatAmount(decrease, trialScale);
+            const categoryCell = row.insertCell();
+            if (cashBankChange === 0n) {
+                categoryCell.textContent = 'নিট পরিবর্তন শূন্য';
+            } else {
+                addFlowEditor(categoryCell, number, cashBankChange);
+            }
+            renderFlowSummary();
+            cashBankIn += increase;
+            cashBankOut += decrease;
+            document.getElementById('cash-bank-in').textContent = formatAmount(cashBankIn, trialScale);
+            document.getElementById('cash-bank-out').textContent = formatAmount(cashBankOut, trialScale);
+            document.getElementById('cash-bank-closing').textContent = formatAmount(cashBankIn - cashBankOut, trialScale);
+            document.getElementById('cash-bank-report').hidden = false;
+            document.getElementById('cash-bank-empty').hidden = true;
+        }
+        const table = document.getElementById('trial-table');
+        const body = table.tBodies[0];
+        body.replaceChildren();
+        let debit = 0n;
+        let credit = 0n;
+        let movementDebit = 0n;
+        let movementCredit = 0n;
+        for (const [code, balance] of trialBalances) {
+            const row = body.insertRow();
+            const heading = document.createElement('th');
+            heading.scope = 'row';
+            const accountLink = document.createElement('a');
+            accountLink.href = '#account-statement';
+            accountLink.textContent = ledgers.get(code);
+            accountLink.addEventListener('click', () => {
+                renderStatement(code);
+                document.getElementById('statement-heading').focus();
+            });
+            heading.append(accountLink);
+            row.append(heading);
+            const movements = {debit: 0n, credit: 0n};
+            for (const line of statementLines.get(code)) {
+                const [whole, fraction = ''] = line.amount.split('.');
+                movements[line.side] += BigInt(whole + fraction.padEnd(trialScale, '0'));
+            }
+            row.insertCell().textContent = formatAmount(movements.debit, trialScale);
+            row.insertCell().textContent = formatAmount(movements.credit, trialScale);
+            movementDebit += movements.debit;
+            movementCredit += movements.credit;
+            if (code === '1110') {
+                document.getElementById('cash-in').textContent = formatAmount(movements.debit, trialScale);
+                document.getElementById('cash-out').textContent = formatAmount(movements.credit, trialScale);
+                document.getElementById('cash-closing').textContent = formatAmount(balance, trialScale);
+                document.getElementById('cash-empty').hidden = true;
+                document.getElementById('cash-summary').hidden = false;
+            }
+            const debitBalance = balance > 0n ? balance : 0n;
+            const creditBalance = balance < 0n ? -balance : 0n;
+            row.insertCell().textContent = formatAmount(debitBalance, trialScale);
+            row.insertCell().textContent = formatAmount(creditBalance, trialScale);
+            debit += debitBalance;
+            credit += creditBalance;
+        }
+        document.getElementById('movement-debit').textContent = formatAmount(movementDebit, trialScale);
+        document.getElementById('movement-credit').textContent = formatAmount(movementCredit, trialScale);
+        document.getElementById('trial-debit').textContent = formatAmount(debit, trialScale);
+        document.getElementById('trial-credit').textContent = formatAmount(credit, trialScale);
+        document.getElementById('trial-empty').hidden = true;
+        table.hidden = false;
+        const earnings = renderProfitLoss();
+        renderBalanceSheet(earnings);
+        if (selectedAccount !== null) renderStatement(selectedAccount);
+    }
+    document.getElementById('cash-lines').addEventListener('click', () => {
+        renderStatement('1110');
+        document.getElementById('statement-heading').focus();
+    });
+    function invalidateReview() {
+        reviewed = null;
+        savedNumber = null;
+        saveDraft.disabled = true;
+        status.textContent = '';
+    }
+    function updateLines() {
+        Array.from(lines.children).forEach((row, index) => {
+            row.querySelector('legend').textContent = 'লাইন ' + (index + 1);
+            row.querySelector('[data-remove]').disabled = lines.children.length <= 2;
+        });
+        addLine.disabled = lines.children.length >= 500;
+        invalidateReview();
+    }
+    function appendLine(code, side, amount) {
+        const row = document.getElementById('journal-line').content.firstElementChild.cloneNode(true);
+        const select = row.querySelector('[data-ledger]');
+        select.add(new Option('খাত বাছুন', ''));
+        for (const [key, label] of ledgers) select.add(new Option(label, key));
+        select.value = code;
+        row.querySelector('[data-side]').value = side;
+        row.querySelector('[data-amount]').value = amount;
+        row.querySelector('[data-remove]').addEventListener('click', () => {
+            row.remove();
+            updateLines();
+            addLine.focus();
+        });
+        lines.append(row);
+        updateLines();
+        return select;
+    }
+    appendLine('2100', 'debit', '4000.00');
+    appendLine('1110', 'credit', '4000.00');
+    addLine.addEventListener('click', () => appendLine('', 'debit', '').focus());
+    lines.addEventListener('input', invalidateReview);
+    lines.addEventListener('change', invalidateReview);
+    document.getElementById('journal-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        saveDraft.disabled = true;
+        reviewed = null;
+        const entries = [];
+        let scale = 0;
+        for (const row of lines.children) {
+            const field = row.querySelector('[data-amount]');
+            const value = field.value.trim();
+            if (!/^(0|[1-9][0-9]*)(\.[0-9]+)?$/.test(value) || !/[1-9]/.test(value)) {
+                status.textContent = 'লাইন ' + (entries.length + 1) + ' — ধনাত্মক অঙ্ক লিখুন, যেমন 125.50।';
+                field.focus();
+                return;
+            }
+            const [whole, fraction = ''] = value.split('.');
+            scale = Math.max(scale, fraction.length);
+            const code = row.querySelector('[data-ledger]').value;
+            entries.push({whole, fraction, side: row.querySelector('[data-side]').value,
+                code, label: ledgers.get(code), amount: value});
+        }
+        const totals = {debit: 0n, credit: 0n};
+        for (const entry of entries) {
+            totals[entry.side] += BigInt(entry.whole + entry.fraction.padEnd(scale, '0'));
+        }
+        const format = units => formatAmount(units, scale);
+        const difference = totals.debit - totals.credit;
+        const summary = 'ডেবিট ' + format(totals.debit) + ' BDT · ক্রেডিট ' + format(totals.credit) + ' BDT। ';
+        status.textContent = summary + (difference === 0n ? 'দুই পাশ মিলেছে।'
+            : 'পার্থক্য ' + format(difference < 0n ? -difference : difference) + ' BDT।');
+        if (difference === 0n && savedNumber === null) {
+            reviewed = {entries, scale, total: format(totals.debit)};
+            saveDraft.disabled = false;
+        } else if (savedNumber !== null) {
+            status.textContent += ' ডেমো খসড়া #' + savedNumber;
+        }
+    });
+    saveDraft.addEventListener('click', () => {
+        if (!reviewed || savedNumber !== null) return;
+        const number = draftList.childElementCount + 1;
+        const detail = document.createElement('details');
+        detail.id = 'journal-draft-' + number;
+        const title = document.createElement('summary');
+        const time = new Intl.DateTimeFormat('bn-BD', {timeZone: 'Asia/Dhaka', dateStyle: 'short', timeStyle: 'short'}).format(new Date());
+        title.textContent = 'খসড়া #' + number + ' · ' + time + ' (ঢাকা) · প্রতি পাশে ' + reviewed.total + ' BDT';
+        const items = document.createElement('ol');
+        for (const entry of reviewed.entries) {
+            const item = document.createElement('li');
+            item.textContent = [entry.label, entry.side === 'debit' ? 'ডেবিট' : 'ক্রেডিট', entry.amount + ' BDT'].join(' · ');
+            items.append(item);
+        }
+        detail.append(title, items);
+        draftList.prepend(detail);
+        includeTrialDraft(reviewed.entries, reviewed.scale, number);
+        document.getElementById('journal-empty').hidden = true;
+        savedNumber = number;
+        reviewed = null;
+        saveDraft.disabled = true;
+        status.textContent = 'ডেমো খসড়া #' + number + ' তালিকায় রাখা হয়েছে।';
+        title.focus();
+    });
+    document.getElementById('journal-review').disabled = false;
+})();
+</script>
+<script>
+(() => {
+    const definitions = {
+        products: [['code', 'Product code'], ['name', 'Product name'], ['unit', 'Stockkeeping unit']],
+        warehouses: [['code', 'Warehouse code'], ['name', 'Warehouse name'], ['phone', 'Phone — synthetic only'], ['address', 'Address — synthetic only']],
+        customers: [['code', 'Customer code'], ['name', 'Customer name'], ['phone', 'Phone — synthetic only'], ['address', 'Address — synthetic only']],
+        suppliers: [['code', 'Supplier code'], ['name', 'Supplier name'], ['phone', 'Phone — synthetic only'], ['address', 'Address — synthetic only']],
+    };
+    document.querySelectorAll('[data-static-draft]').forEach((card) => {
+        const kind = card.dataset.staticDraft;
+        const editor = card.querySelector('[data-draft-editor]');
+        const status = document.createElement('p');
+        status.className = 'draft-status';
+        status.id = `${kind}-draft-status`;
+        status.setAttribute('role', 'status');
+        status.setAttribute('aria-live', 'polite');
+        status.textContent = 'Not saved — local draft only.';
+        const output = document.createElement('div');
+        output.className = 'draft-output';
+        output.hidden = true;
+        output.tabIndex = -1;
+        const inputs = definitions[kind].map(([key, title]) => {
+            const label = document.createElement('label');
+            const input = document.createElement('input');
+            input.id = `${kind}-${key}`;
+            input.type = key === 'phone' ? 'tel' : 'text';
+            input.autocomplete = 'off';
+            input.setAttribute('aria-describedby', status.id);
+            const required = key === 'code' || key === 'name' || (kind === 'products' && key === 'unit');
+            if (required) input.setAttribute('aria-required', 'true');
+            label.htmlFor = input.id;
+            label.textContent = title + (required ? ' *' : ' (optional)');
+            input.addEventListener('input', () => {
+                input.removeAttribute('aria-invalid');
+                output.hidden = true;
+                output.textContent = '';
+                status.textContent = 'Draft changed — review again. Not saved.';
+            });
+            editor.append(label, input);
+            return { input, title, required };
+        });
+        const actions = document.createElement('div');
+        actions.className = 'draft-actions';
+        const review = document.createElement('button');
+        review.type = 'button'; review.textContent = 'Review draft';
+        const clear = document.createElement('button');
+        clear.type = 'button'; clear.textContent = 'Clear';
+        const save = document.createElement('button');
+        save.type = 'button'; save.textContent = 'Save — pending'; save.disabled = true;
+        review.addEventListener('click', () => {
+            output.hidden = true; output.textContent = '';
+            inputs.forEach(({ input }) => input.removeAttribute('aria-invalid'));
+            const missing = inputs.filter(({ input, required }) => required && !input.value.trim());
+            if (missing.length || inputs.every(({ input }) => !input.value.trim())) {
+                missing.forEach(({ input }) => input.setAttribute('aria-invalid', 'true'));
+                status.textContent = missing.length ? `প্রয়োজন: ${missing.map(({ title }) => title).join(', ')}` : 'Review করার আগে draft লিখুন।';
+                (missing[0] || inputs[0]).input.focus();
+                return;
+            }
+            output.textContent = 'DRAFT REVIEW — NOT SAVED\n\n' + inputs.map(({ input, title }) => `${title}: ${input.value || 'Not provided'}`).join('\n') + '\n\nUniqueness, permissions ও database constraints যাচাই হয়নি।';
+            output.hidden = false;
+            status.textContent = 'Review প্রস্তুত। কোনো record তৈরি হয়নি।';
+            output.focus();
+        });
+        clear.addEventListener('click', () => {
+            inputs.forEach(({ input }) => { input.value = ''; input.removeAttribute('aria-invalid'); });
+            output.textContent = ''; output.hidden = true;
+            status.textContent = 'Draft cleared. কোনো saved record পরিবর্তন হয়নি।';
+            inputs[0].input.focus();
+        });
+        actions.append(review, clear, save);
+        editor.append(actions, status, output);
+    });
+})();
+</script>
+</body>
+</html>

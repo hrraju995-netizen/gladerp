@@ -1,0 +1,86 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { isIndependentFulfilmentReviewer, matchesFulfilmentEditAcknowledgement as matches } from '../resources/js/trade-fulfilment-acknowledgement.js';
+
+// Pure synthetic response checks. No browser, server, environment file, PDO or database.
+const lineKey = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const secondKey = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const original = (kind = 'purchase') => ({
+    draft_key: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', order_key: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    order_kind: kind, warehouse_id: '9007199254740993', creator_id: '7', last_editor_id: '7',
+    order_version: 4, version: 2, lines: [{ order_line_key: lineKey, product_id: '9007199254740995', quantity: '1.000000' }],
+});
+const request = (quantity = '2') => [{ order_line_key: lineKey, quantity }];
+
+test('only a distinct reviewer with exact string identities can approve a submitted document', () => {
+    const document = { state: 'submitted', creator_id: '9007199254740992', last_editor_id: '11', submitted_by: '12' };
+    const reviewer = '9007199254740993';
+    assert.equal(isIndependentFulfilmentReviewer(reviewer, document), true);
+    for (const id of [document.creator_id, document.last_editor_id, document.submitted_by, '', 13]) {
+        assert.equal(isIndependentFulfilmentReviewer(id, document), false);
+    }
+    for (const override of [{ state: 'draft' }, { state: 'approved' }, { submitted_by: null }, { last_editor_id: 11 }]) {
+        assert.equal(isIndependentFulfilmentReviewer(reviewer, { ...document, ...override }), false);
+    }
+});
+
+test('both document kinds accept exact changed quantities at the next version without mutating input', () => {
+    for (const kind of ['purchase', 'sales']) {
+        const before = original(kind);
+        const submitted = request('999999999999999999.123456');
+        const saved = { ...before, version: 3, last_editor_id: '8', lines: [{ ...before.lines[0], quantity: submitted[0].quantity }] };
+        const snapshot = JSON.stringify({ before, submitted, saved });
+        assert.equal(matches(saved, before, submitted), true);
+        assert.equal(JSON.stringify({ before, submitted, saved }), snapshot);
+    }
+});
+
+test('equivalent decimal strings accept only a no-op acknowledgement with unchanged editor and version', () => {
+    const before = original();
+    assert.equal(matches(before, before, request('1')), true);
+    assert.equal(matches({ ...before, version: 3 }, before, request('1.0')), false);
+    assert.equal(matches({ ...before, last_editor_id: '8' }, before, request('1.000000')), false);
+});
+
+test('stale, jumped, same-version changed and different-quantity responses are rejected', () => {
+    const before = original();
+    const saved = { ...before, version: 3, lines: [{ ...before.lines[0], quantity: '2.000000' }] };
+    for (const version of [1, 2, 4, '3']) assert.equal(matches({ ...saved, version }, before, request()), false);
+    assert.equal(matches({ ...saved, lines: before.lines }, before, request()), false);
+    assert.equal(matches({ ...saved, lines: [{ ...before.lines[0], quantity: '2.000001' }] }, before, request()), false);
+});
+
+test('order, warehouse, creator, line and product identities cannot change silently', () => {
+    const before = original();
+    const saved = { ...before, version: 3, lines: [{ ...before.lines[0], quantity: '2.000000' }] };
+    for (const [field, value] of [['draft_key', secondKey], ['order_key', secondKey], ['order_kind', 'sales'],
+        ['warehouse_id', '9007199254740994'], ['creator_id', '8'], ['order_version', 5]]) {
+        assert.equal(matches({ ...saved, [field]: value }, before, request()), false);
+    }
+    assert.equal(matches({ ...saved, lines: [{ ...saved.lines[0], product_id: '9007199254740996' }] }, before, request()), false);
+    assert.equal(matches({ ...saved, lines: [{ ...saved.lines[0], order_line_key: secondKey }] }, before, request()), false);
+});
+
+test('adding, removing and reordering lines must match the submitted sequence', () => {
+    const before = original();
+    const added = { order_line_key: secondKey, product_id: '12', quantity: '0.000001' };
+    const saved = { ...before, version: 3, lines: [...before.lines, added] };
+    const submitted = [...request('1'), { order_line_key: secondKey, quantity: '0.000001' }];
+    assert.equal(matches(saved, before, submitted), true);
+    assert.equal(matches({ ...saved, lines: [...saved.lines].reverse() }, before, submitted), false);
+    assert.equal(matches(saved, before, request('1')), false);
+    assert.equal(matches({ ...saved, lines: [added] }, before, [submitted[1]]), true);
+});
+
+test('invalid quantities, duplicate keys and version overflow fail closed', () => {
+    const before = original();
+    for (const quantity of ['0', '-1', '1e3', '01', '1.1234567', '1000000000000000000', 2, null]) {
+        assert.equal(matches(before, before, request(quantity)), false);
+    }
+    assert.equal(matches(before, before, [...request('1'), ...request('1')]), false);
+    assert.equal(matches(before, before, []), false);
+    assert.equal(matches(null, before, request()), false);
+    const maximum = { ...before, version: 2147483647 };
+    assert.equal(matches(maximum, maximum, request('1')), true);
+    assert.equal(matches({ ...maximum, version: 2147483648 }, maximum, request()), false);
+});
