@@ -3,6 +3,20 @@
 declare(strict_types=1);
 
 return [
+    'forgot_password_title' => 'Forgot password?',
+    'forgot_password_hint' => 'Enter the email address you use to sign in.',
+    'send_reset_link' => 'Send reset link',
+    'reset_link_requested' => 'If the address belongs to an eligible account, you will receive a password reset link.',
+    'reset_password_title' => 'Reset password',
+    'reset_password_hint' => 'Choose a new password between 15 and 128 characters.',
+    'reset_link_help' => 'Open the link from your email, or request a new one.',
+    'reset_link_invalid' => 'This reset link is invalid, expired, or has already been used.',
+    'reset_password_invalid' => 'Enter matching passwords between 15 and 128 characters.',
+    'reset_temporarily_unavailable' => 'The password could not be reset. Please try again.',
+    'reset_password_success' => 'Password updated. Sign in with your new password.',
+    'new_password_label' => 'New password',
+    'confirm_password_label' => 'Confirm password',
+    'reset_email_body' => "Open this link to reset your Glad ERP password:\n\n:link\n\nThe link expires in :minutes minutes. If you did not request this, you can ignore this email.",
     'brand_name' => 'Glad ERP',
     'brand_tagline' => 'YOUR BUSINESS, CONNECTED',
     'workspace_label' => 'Business workspace',

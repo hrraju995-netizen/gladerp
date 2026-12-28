@@ -35,4 +35,21 @@ final class AuthenticationRateLimits
     {
         return hash('sha256', $value);
     }
+
+    /** @return array<int, Limit> */
+    public function passwordLink(Request $request): array
+    {
+        $email = $request->input('email');
+        $identity = is_string($email) ? strtolower(trim($email)) : '';
+
+        return [
+            Limit::perMinute(10)->by('password-link-ip:'.$this->digest($request->ip() ?? 'unknown')),
+            Limit::perMinute(3)->by('password-link-identity:'.$this->digest($identity)),
+        ];
+    }
+
+    public function passwordReset(Request $request): Limit
+    {
+        return Limit::perMinute(10)->by('password-reset-ip:'.$this->digest($request->ip() ?? 'unknown'));
+    }
 }

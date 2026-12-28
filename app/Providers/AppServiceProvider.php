@@ -65,6 +65,8 @@ class AppServiceProvider extends ServiceProvider
             $limits = new AuthenticationRateLimits;
             $limiter->for('shade-login', $limits->login(...));
             $limiter->for('shade-two-factor', $limits->challenge(...));
+            $limiter->for('shade-password-link', $limits->passwordLink(...));
+            $limiter->for('shade-password-reset', $limits->passwordReset(...));
         });
     }
 }

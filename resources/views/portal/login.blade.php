@@ -45,6 +45,9 @@
         </div>
         <div class="auth-body">
             <p class="auth-demo-note" data-login-status role="status" aria-live="polite">{{ __('erp.status_prompt') }}</p>
+            @if(session('recovery_status'))
+                <p class="auth-message" role="status">{{ session('recovery_status') }}</p>
+            @endif
             @if(request()->query('activated') === '1')
                 <div class="auth-message" role="status" style="background:#ecfdf5;border:1px solid #10b981;color:#065f46;padding:10px 12px;border-radius:8px;margin-bottom:12px;">
                     <strong>Account activated!</strong> Sign in below using your email and newly created password.
@@ -69,6 +72,7 @@
                     <span>{{ __('erp.remember_me') }}</span>
                 </label>
                 <button class="auth-primary" type="button" data-login-submit>{{ __('erp.sign_in_button') }}</button>
+                <p><a href="{{ route('password.request', [], false) }}">{{ __('erp.forgot_password_title') }}</a></p>
             </div>
 
             <div data-login-step="mfa-enrollment" hidden>

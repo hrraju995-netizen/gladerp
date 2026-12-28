@@ -3,6 +3,20 @@
 declare(strict_types=1);
 
 return [
+    'forgot_password_title' => 'পাসওয়ার্ড ভুলে গেছেন?',
+    'forgot_password_hint' => 'সাইন ইন করার জন্য যে ইমেইল ব্যবহার করেন, সেটি লিখুন।',
+    'send_reset_link' => 'রিসেট লিংক পাঠান',
+    'reset_link_requested' => 'এই ইমেইলটি রিসেটের উপযুক্ত কোনো অ্যাকাউন্টে থাকলে একটি রিসেট লিংক পাবেন।',
+    'reset_password_title' => 'পাসওয়ার্ড রিসেট করুন',
+    'reset_password_hint' => '১৫ থেকে ১২৮ অক্ষরের একটি নতুন পাসওয়ার্ড দিন।',
+    'reset_link_help' => 'ইমেইলে পাওয়া লিংক খুলুন অথবা নতুন লিংক চেয়ে নিন।',
+    'reset_link_invalid' => 'এই লিংকটি ভুল, মেয়াদ শেষ হয়েছে অথবা আগেই ব্যবহার করা হয়েছে।',
+    'reset_password_invalid' => '১৫ থেকে ১২৮ অক্ষরের একই পাসওয়ার্ড দুইবার লিখুন।',
+    'reset_temporarily_unavailable' => 'পাসওয়ার্ড বদলানো যায়নি। আবার চেষ্টা করুন।',
+    'reset_password_success' => 'পাসওয়ার্ড বদলেছে। নতুন পাসওয়ার্ড দিয়ে সাইন ইন করুন।',
+    'new_password_label' => 'নতুন পাসওয়ার্ড',
+    'confirm_password_label' => 'পাসওয়ার্ড নিশ্চিত করুন',
+    'reset_email_body' => "Glad ERP-এর পাসওয়ার্ড রিসেট করতে এই লিংক খুলুন।\n\n:link\n\nলিংকটির মেয়াদ :minutes মিনিট। আপনি অনুরোধ না করলে ইমেইলটি উপেক্ষা করুন।",
     'brand_name' => 'Glad ERP',
     'brand_tagline' => 'আপনার ব্যবসা, এক ছাতার নিচে',
     'workspace_label' => 'বিজনেস ওয়ার্কস্পেস',

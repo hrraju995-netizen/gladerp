@@ -2,6 +2,7 @@
 
 namespace App\Http;
 
+use App\AccountAccessVersion;
 use App\ActiveAccountCredentials;
 use App\MfaChallengeWindow;
 use App\MfaEnrollmentSession;
@@ -41,6 +42,7 @@ final class BeginSignInController
             if (! $mfaRequired) {
                 app('auth')->guard('web')->login($user, (bool) $request->boolean('remember'));
                 $request->session()->regenerate(true);
+                $request->session()->put(AccountAccessVersion::SESSION_KEY, $user->account_access_version);
 
                 return new JsonResponse(['next' => 'hub'], 200, ['Cache-Control' => 'no-store']);
             }
