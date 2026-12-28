@@ -16,6 +16,7 @@ return [
         'input_vat' => '1410',
         'advance_ait_receivable' => '1420',
         'accounts_payable' => '2100',
+        'customer_advances' => env('SHADE_ERP_CUSTOMER_ADVANCES_CODE', '2200'),
         'withheld_ait_payable' => '2210',
         'output_vat_payable' => '2310',
         'output_ait_payable' => '2320',

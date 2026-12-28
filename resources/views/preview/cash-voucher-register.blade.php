@@ -79,6 +79,9 @@
             data-csrf="{{ csrf_token() }}"
             aria-label="Cash & Bank Voucher Interactive Workbench">
             <h3>Cash &amp; Bank Voucher Workbench (Debit / Credit Voucher)</h3>
+            @if(request()->has('advance_order'))
+                <p class="section-note">Use the customer advances liability ledger ({{ config('business.coa.customer_advances') }}) for the full credit. After posting, record the voucher UUID in Delivery Eligibility.</p>
+            @endif
             <p class="control-note">তারিখ ও ভাউচারের ধরন দিয়ে ফিল্টার করুন অথবা নতুন Debit / Credit ভাউচার তৈরি, অনুমোদন ও লেজারে পোস্ট করুন।</p>
 
             <form method="get" action="{{ route('accounting.vouchers.register', [], false) }}" class="toolbar">
@@ -107,7 +110,8 @@
             <fieldset class="master-draft-fields">
                 <legend>Create or Revise Voucher Draft</legend>
                 <label>Voucher Key (UUID)
-                    <input type="text" data-voucher-key readonly>
+                    <input type="text" data-voucher-key maxlength="36" aria-describedby="voucher-key-help">
+                    <small id="voucher-key-help">For review or posting, enter the existing voucher UUID and expected version.</small>
                 </label>
                 <label>Expected Version (for revise/review/post)
                     <input type="number" min="1" step="1" value="1" data-voucher-version>

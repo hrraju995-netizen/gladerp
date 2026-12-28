@@ -13,6 +13,7 @@ class CommercialSettlementPresentationTest extends TestCase
     {
         foreach ([
             'workspace',
+            'advances.store',
             'bills.charges',
             'bills.post-itemized',
             'invoices.charges',
@@ -33,6 +34,7 @@ class CommercialSettlementPresentationTest extends TestCase
 
         foreach ([
             'workspace' => ['GET', 'HEAD'],
+            'advances.store' => ['POST'],
             'bills.charges' => ['POST'],
             'bills.post-itemized' => ['POST'],
             'invoices.charges' => ['POST'],
@@ -68,12 +70,15 @@ class CommercialSettlementPresentationTest extends TestCase
         $this->assertStringContainsString('data-commercial-settlements', $allDenied);
         $this->assertStringContainsString('data-delivery-eligibility-controls disabled', $allDenied);
         $this->assertStringNotContainsString('data-bill-charges-submit', $allDenied);
+        $this->assertStringNotContainsString('data-advance-save', $allDenied);
         $this->assertStringNotContainsString('data-delivery-override-approve', $allDenied);
         $this->assertStringNotContainsString('<form', $allDenied);
 
         $allGranted = view('preview.commercial-settlements', [
             'actorId' => '9',
+            'endpoints' => ['advance' => '/commercial/settlements/orders/__ORDER__/advances'],
             'permissions' => [
+                'recordAdvance' => true,
                 'determineBillCharges' => true,
                 'postBillItemized' => true,
                 'determineInvoiceCharges' => true,
@@ -83,6 +88,8 @@ class CommercialSettlementPresentationTest extends TestCase
             ],
         ])->render();
         foreach ([
+            'data-advance-save',
+            'data-advance-voucher',
             'data-bill-charges-submit disabled',
             'data-bill-itemized-post disabled',
             'data-invoice-charges-submit disabled',

@@ -17,7 +17,7 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Unrouted Commercial Bill/Invoice Charge Determination (Discount, VAT, +/- AIT, Freight,
+ * Commercial Bill/Invoice Charge Determination (Discount, VAT, +/- AIT, Freight,
  * Other Charges), itemized GL posting, and Q35 Sales Delivery Release Eligibility service.
  */
 final class CommercialSettlementService
@@ -900,6 +900,98 @@ final class CommercialSettlementService
         );
     }
 
+    /** @return array{order_key: string, collection_key: string, journal_entry_id: string, amount_bdt: string, collection_date: string, replayed: bool} */
+    public function recordSalesOrderAdvance(Request $request, string $orderKey, string $voucherKey): array
+    {
+        $this->authorizeGateOnly($request, 'sales.advances.record');
+        $this->requireUuid($orderKey, $voucherKey);
+
+        return $this->inTransaction(
+            $request,
+            'sales.advances.record',
+            'Advance could not be confirmed. Retry with the same voucher.',
+            true,
+            function (int $actor) use ($orderKey, $voucherKey): array {
+                $order = $this->connection->table('trade_order_documents')->useWritePdo()
+                    ->where('order_key', $orderKey)->where('kind', TradeOrderKind::Sales->value)
+                    ->where('state', OrderApprovalState::Approved->value)
+                    ->lockForUpdate()->first(['warehouse_id', 'customer_id']);
+                if ($order === null) {
+                    throw new DomainException('An approved Sales Order is required.');
+                }
+                $customerId = $this->identity($order->customer_id);
+                $this->requireWarehouseAndParty($actor, $this->identity($order->warehouse_id), 'customers', $customerId);
+
+                $voucher = $this->connection->table('cash_voucher_postings as p')->useWritePdo()
+                    ->join('cash_voucher_drafts as d', 'd.voucher_key', '=', 'p.voucher_key')
+                    ->join('journal_entries as j', 'j.id', '=', 'p.journal_entry_id')
+                    ->join('ledger_accounts as cash', 'cash.id', '=', 'p.cash_bank_account_id')
+                    ->where('p.voucher_key', $voucherKey)
+                    ->where('p.kind', CashVoucherKind::CreditVoucher->value)
+                    ->where('d.state', OrderApprovalState::Approved->value)
+                    ->where('d.reference', 'SO-ADV:'.$orderKey)
+                    ->where('j.kind', 'posting')->where('j.source_type', 'cash_voucher')
+                    ->where('j.source_id', $voucherKey)
+                    ->whereColumn('j.balanced_total_bdt', 'p.total_amount_bdt')
+                    ->whereColumn('j.posting_date', 'p.posting_date')
+                    ->where('p.posting_date', '<=', now('Asia/Dhaka')->toDateString())
+                    ->whereIn('cash.code', [config('business.coa.cash_in_hand'), config('business.coa.cash_at_bank')])
+                    ->lockForUpdate()->first(['p.journal_entry_id', 'p.total_amount_bdt', 'p.posting_date']);
+                if ($voucher === null) {
+                    throw new DomainException('Use a posted cash or bank Credit Voucher with this order’s advance reference.');
+                }
+
+                $entryId = $this->identity($voucher->journal_entry_id);
+                $amount = SupplierPaymentDocument::normalizeAmount($voucher->total_amount_bdt);
+                $date = SupplierPaymentDocument::validateCalendarDate($voucher->posting_date);
+                $credit = $this->connection->table('journal_entry_lines as line')->useWritePdo()
+                    ->join('ledger_accounts as account', 'account.id', '=', 'line.account_id')
+                    ->where('line.journal_entry_id', $entryId)->where('line.side', 'credit')
+                    ->where('account.classification', LedgerAccountClass::Liabilities->value)
+                    ->where('account.code', config('business.coa.customer_advances'))
+                    ->sum('line.amount_bdt');
+                if (BigDecimal::of($credit)->compareTo($amount) !== 0) {
+                    throw new DomainException('Credit the full voucher amount to customer advance liability.');
+                }
+                if ($this->connection->table('journal_entries')->where('reverses_entry_id', $entryId)->exists()
+                    || $this->connection->table('customer_receipt_postings')->where('journal_entry_id', $entryId)->exists()) {
+                    throw new DomainException('Reversed or invoice-allocated payments cannot be recorded as advances.');
+                }
+
+                $existing = $this->connection->table('sales_order_advance_collections')
+                    ->where('journal_entry_id', $entryId)->orWhere('collection_key', $voucherKey)->lockForUpdate()->first();
+                if ($existing !== null) {
+                    if ($existing->order_key !== $orderKey || $existing->collection_key !== $voucherKey
+                        || $this->identity($existing->customer_id) !== $customerId
+                        || $this->identity($existing->journal_entry_id) !== $entryId
+                        || $existing->collection_date !== $date || $existing->amount_bdt !== $amount) {
+                        throw new DomainException('The voucher conflicts with a recorded advance.');
+                    }
+                } elseif (! $this->connection->table('sales_order_advance_collections')->insert([
+                    'collection_key' => $voucherKey,
+                    'order_key' => $orderKey,
+                    'customer_id' => $customerId,
+                    'journal_entry_id' => $entryId,
+                    'amount_bdt' => $amount,
+                    'collection_date' => $date,
+                    'recorded_by' => $actor,
+                    'recorded_at' => now('UTC'),
+                ])) {
+                    throw new RuntimeException('Advance insert failed.');
+                }
+
+                return [
+                    'order_key' => $orderKey,
+                    'collection_key' => $voucherKey,
+                    'journal_entry_id' => (string) $entryId,
+                    'amount_bdt' => $amount,
+                    'collection_date' => $date,
+                    'replayed' => $existing !== null,
+                ];
+            },
+        );
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -960,7 +1052,11 @@ final class CommercialSettlementService
                 $rawCollections = [...$advances->all(), ...$receipts->all()];
                 $journalIds = [];
                 foreach ($rawCollections as $row) {
-                    $journalIds[] = $this->identity($row->journal_entry_id);
+                    $id = $this->identity($row->journal_entry_id);
+                    if (isset($journalIds[$id])) {
+                        throw new DomainException('Duplicate collection journal detected. Reconcile before delivery.');
+                    }
+                    $journalIds[$id] = $id;
                 }
 
                 $reversedLookup = [];
@@ -998,7 +1094,7 @@ final class CommercialSettlementService
                         'order_commercial_value_bdt' => SupplierPaymentDocument::normalizeAmount($ruleRow->order_commercial_value_bdt),
                         'minimum_collection_percent' => (string) BigDecimal::of($ruleRow->minimum_collection_percent)->toScale(2),
                         'denominator_basis' => $ruleRow->denominator_basis,
-                        'approved_credit_limit_bdt' => SupplierPaymentDocument::normalizeAmount($ruleRow->approved_credit_limit_bdt),
+                        'approved_credit_limit_bdt' => (string) $ruleRow->approved_credit_limit_bdt,
                     ],
                     $alreadyDeliveredValueBdt,
                     $candidateDeliveryValueBdt,

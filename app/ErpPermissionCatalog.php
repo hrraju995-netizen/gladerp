@@ -54,6 +54,7 @@ final class ErpPermissionCatalog
         'sales.invoices.determine_charges',
         'sales.invoices.post_itemized',
         'sales.deliveries.eligibility.view',
+        'sales.advances.record',
         'sales.deliveries.eligibility.manage',
         'sales.deliveries.eligibility.override',
     ];

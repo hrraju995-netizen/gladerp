@@ -42,6 +42,11 @@ document.querySelectorAll('[data-cash-voucher-workbench]').forEach((root) => {
     const keyInput = find('[data-voucher-key]');
     const versionInput = find('[data-voucher-version]');
     const linesHost = find('[data-voucher-lines]');
+    const advanceOrder = new URLSearchParams(location.search).get('advance_order');
+    if (/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(advanceOrder)) {
+        find('[data-voucher-kind]').value = 'credit_voucher';
+        find('[data-voucher-reference]').value = 'SO-ADV:' + advanceOrder;
+    }
 
     if (keyInput && !keyInput.value) {
         keyInput.value = makeUuid();

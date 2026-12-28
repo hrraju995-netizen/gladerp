@@ -16,7 +16,7 @@ use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
 /**
- * Unrouted Commercial Bill/Invoice Charges (Discounts, VAT, +/- AIT, Freight)
+ * Commercial Bill/Invoice Charges (Discounts, VAT, +/- AIT, Freight)
  * and Q35 Sales Delivery Release Eligibility controller.
  */
 final class CommercialSettlementController
@@ -34,6 +34,7 @@ final class CommercialSettlementController
         return response()->view('preview.commercial-settlements', [
             'actorId' => (string) $request->user()?->getAuthIdentifier(),
             'endpoints' => [
+                'advance' => route('commercial.settlements.advances.store', ['order' => '__ORDER__'], false),
                 'billCharges' => route('commercial.settlements.bills.charges', ['bill' => '__BILL__'], false),
                 'billPost' => route('commercial.settlements.bills.post-itemized', ['bill' => '__BILL__'], false),
                 'invoiceCharges' => route('commercial.settlements.invoices.charges', ['invoice' => '__INVOICE__'], false),
@@ -43,6 +44,7 @@ final class CommercialSettlementController
                 'deliveryOverride' => route('commercial.settlements.delivery-overrides.store', ['delivery' => '__DELIVERY__'], false),
             ],
             'permissions' => [
+                'recordAdvance' => Gate::allows('sales.advances.record'),
                 'determineBillCharges' => Gate::allows('purchase.bills.determine_charges'),
                 'postBillItemized' => Gate::allows('purchase.bills.post_itemized'),
                 'determineInvoiceCharges' => Gate::allows('sales.invoices.determine_charges'),
@@ -149,6 +151,21 @@ final class CommercialSettlementController
                 ),
             ],
         );
+    }
+
+    public function recordAdvance(Request $request, string $order): JsonResponse
+    {
+        Gate::authorize('sales.advances.record');
+        $orderKey = $this->uuid($order, 'order');
+        $data = Validator::make(['payload' => $request->except('_token')], [
+            'payload' => ['required', 'array:voucher_key'],
+            'payload.voucher_key' => ['required', 'string', 'size:36'],
+        ])->validate()['payload'];
+        $voucherKey = $this->uuid($data['voucher_key'], 'voucher');
+
+        return $this->respond(fn (CommercialSettlementService $service): array => [
+            'data' => $service->recordSalesOrderAdvance($request, $orderKey, $voucherKey),
+        ]);
     }
 
     public function storeDeliveryPaymentRule(Request $request, string $order): JsonResponse

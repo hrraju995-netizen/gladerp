@@ -2,10 +2,7 @@
 @section('title', 'Commercial charges & delivery eligibility')
 @section('description', 'Bill discounts, VAT, AIT (+/-), freight, and Sales Delivery payment release rules (Q35)')
 @section('workspace-mode', 'Protected commercial settlement matrix')
-@section('workspace-footer', 'Commercial charges & Q35 source · route activation pending')
-@section('workspace-notice')
-<div class="preview-notice"><p>This protected commercial settlement route is not activated. Itemized discounts, VAT, signed AIT, freight allocations, and Q35 delivery eligibility checks remain disabled until final policy and route activation.</p></div>
-@endsection
+@section('workspace-footer', 'Sales Order advances and delivery eligibility')
 @section('content')
 <section class="panel product-catalog master-catalog" data-commercial-settlements data-actor-id="{{ $actorId }}" data-csrf="{{ csrf_token() }}"
     data-can-determine-bill="{{ ($permissions['determineBillCharges'] ?? false) ? 'true' : 'false' }}"
@@ -15,11 +12,26 @@
     data-can-manage-rule="{{ ($permissions['manageDeliveryRule'] ?? false) ? 'true' : 'false' }}"
     data-can-override-delivery="{{ ($permissions['overrideDeliveryEligibility'] ?? false) ? 'true' : 'false' }}"
     aria-label="Commercial settlements and Q35 delivery eligibility">
-    <h2>Bill Charges & Q35 Delivery Eligibility</h2>
+    <h2>Sales Order &amp; Delivery Eligibility</h2>
+    <label>Sales Order UUID<input type="text" data-q35-order-key disabled></label>
+    @if($permissions['recordAdvance'] ?? false)
+        <fieldset class="master-draft-fields" data-advance-controls data-endpoint="{{ $endpoints['advance'] }}" disabled>
+            <legend>Record Sales Order advance</legend>
+            <p>Use a posted Credit Voucher for this order. Credit customer advances ({{ config('business.coa.customer_advances') }}) and debit cash or bank. The full voucher amount and posting date will be used.</p>
+            <p>Voucher reference <code data-advance-reference>Enter the Sales Order UUID above</code></p>
+            @if(Route::has('accounting.vouchers.register') && Gate::allows('accounting.vouchers.view'))
+                <a data-advance-create target="_blank" rel="noopener" hidden
+                   data-url="{{ route('accounting.vouchers.register', ['from_date' => today()->toDateString(), 'to_date' => today()->toDateString(), 'kind' => 'credit_voucher'], false) }}">Open Credit Voucher</a>
+            @endif
+            <label>Posted Credit Voucher UUID<input data-advance-voucher type="text" maxlength="36"></label>
+            <button type="button" data-advance-save>Record advance</button>
+            <p data-advance-status role="status"></p>
+        </fieldset>
+    @endif
     <p data-commercial-status role="status" aria-live="polite">JavaScript required. No commercial settlement loaded.</p>
     <fieldset data-delivery-eligibility-controls disabled>
         <legend>Sales Delivery Eligibility Evaluation (Q35)</legend>
-        <label>Sales Order UUID<input type="text" data-q35-order-key disabled></label>
+        <label>Already delivered value (BDT)<input type="text" data-q35-prior-value value="0.00" disabled></label>
         <label>Delivery Draft UUID<input type="text" data-q35-delivery-key disabled></label>
         <label>Candidate Delivery Value (BDT)<input type="text" data-q35-candidate-value disabled></label>
         <button type="button" data-q35-evaluate disabled>Evaluate delivery eligibility</button>

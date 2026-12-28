@@ -13,6 +13,7 @@ use App\VerifiedMfaSession;
 use DomainException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\Access\Response;
+use Illuminate\Config\Repository;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Database\Connection;
@@ -91,6 +92,86 @@ class CommercialSettlementBoundaryTest extends TestCase
         $this->assertSame('1150.00', $posted['payable_bdt']);
         $this->assertCount(5 * 9, $lineBindings);
         $this->assertStringContainsString('insert into "supplier_bill_postings"', $writes[1]);
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function test_posted_credit_voucher_counts_once_and_reversal_removes_eligibility(): void
+    {
+        $container = new Container;
+        $container->instance('config', new Repository(['business' => require dirname(__DIR__, 2).'/config/business.php']));
+        Container::setInstance($container);
+        $connection = $this->createMock(Connection::class);
+        $connection->expects($this->never())->method('getPdo');
+        $connection->expects($this->never())->method('getReadPdo');
+        $connection->method('getDriverName')->willReturn('pgsql');
+        $connection->method('transactionLevel')->willReturn(0);
+        $connection->method('transaction')->willReturnCallback(static fn (callable $operation): mixed => $operation());
+        $connection->method('selectOne')->with('SHOW transaction_isolation', [], false)
+            ->willReturn((object) ['transaction_isolation' => 'read committed']);
+        $connection->method('table')->willReturnCallback(
+            static fn (string $table): Builder => (new Builder($connection, new PostgresGrammar($connection), new PostgresProcessor))->from($table),
+        );
+        $saved = [];
+        $reversed = false;
+        $select = function (string $sql, array $bindings) use (&$saved, &$reversed): array {
+            if (str_contains($sql, 'from "cash_voucher_postings"')) {
+                $this->assertContains('SO-ADV:'.self::ORDER_KEY, $bindings);
+                $this->assertContains('credit_voucher', $bindings);
+                $this->assertContains('approved', $bindings);
+                $this->assertStringContainsString('for update', $sql);
+
+                return [(object) ['journal_entry_id' => 101, 'total_amount_bdt' => '2000.00', 'posting_date' => '2026-12-01']];
+            }
+            if (str_contains($sql, 'from "journal_entry_lines"')) {
+                $this->assertContains('2200', $bindings);
+
+                return [(object) ['aggregate' => '2000.00']];
+            }
+            if (str_contains($sql, 'from "journal_entries"')) {
+                return str_contains($sql, 'select exists') ? [(object) ['exists' => $reversed]]
+                    : ($reversed ? [(object) ['reverses_entry_id' => 101]] : []);
+            }
+
+            return match (true) {
+                str_contains($sql, 'from "users"') => [(object) $this->account()],
+                str_contains($sql, 'from "trade_order_documents"') => [(object) ['warehouse_id' => 1, 'customer_id' => 44]],
+                str_contains($sql, 'from "warehouse_assignments"'), str_contains($sql, 'from "warehouses"'),
+                str_contains($sql, 'from "customers"') => [(object) ['exists' => true]],
+                str_contains($sql, 'from "sales_order_advance_collections"') => $saved,
+                str_contains($sql, 'from "customer_receipt_postings"'), str_contains($sql, 'from "sales_delivery_eligibility_overrides"') => [],
+                str_contains($sql, 'from "trade_fulfilment_drafts"') => [(object) ['warehouse_id' => 1, 'version' => 3, 'state' => 'approved']],
+                str_contains($sql, 'from "sales_order_delivery_payment_rules"') => [(object) [
+                    'order_commercial_value_bdt' => '2000.00', 'minimum_collection_percent' => '100.00',
+                    'denominator_basis' => 'full_order_value', 'approved_credit_limit_bdt' => '0.00',
+                ]],
+                default => throw new RuntimeException('Unexpected query: '.$sql),
+            };
+        };
+        $connection->method('select')->willReturnCallback($select);
+        $connection->method('selectFromWriteConnection')->willReturnCallback($select);
+        $connection->expects($this->once())->method('insert')->willReturnCallback(function (string $sql, array $values) use (&$saved): bool {
+            $this->assertStringContainsString('insert into "sales_order_advance_collections"', $sql);
+            $this->assertSame([self::ENTRY_KEY, self::ORDER_KEY, 44, 101, '2000.00', '2026-12-01', 9], array_slice($values, 0, 7));
+            $saved[] = (object) ['collection_key' => self::ENTRY_KEY, 'order_key' => self::ORDER_KEY, 'customer_id' => 44,
+                'journal_entry_id' => 101, 'amount_bdt' => '2000.00', 'collection_date' => '2026-12-01'];
+
+            return true;
+        });
+        $gate = $this->createMock(Gate::class);
+        $gate->method('forUser')->willReturnSelf();
+        $gate->method('authorize')->willReturn(Response::allow());
+        $service = new CommercialSettlementService($connection, $gate);
+        $request = $this->request();
+        $evaluate = static fn (): array => $service->evaluateSalesDeliveryEligibility($request, self::ORDER_KEY, self::DELIVERY_KEY, '2000.00');
+        $this->assertFalse($evaluate()['eligible']);
+        $this->assertFalse($service->recordSalesOrderAdvance($request, self::ORDER_KEY, self::ENTRY_KEY)['replayed']);
+        $this->assertTrue($service->recordSalesOrderAdvance($request, self::ORDER_KEY, self::ENTRY_KEY)['replayed']);
+        $this->assertTrue($evaluate()['eligible']);
+        $reversed = true;
+        $this->assertFalse($evaluate()['eligible']);
+        $this->expectException(DomainException::class);
+        $service->recordSalesOrderAdvance($request, self::ORDER_KEY, self::ENTRY_KEY);
     }
 
     public function test_evaluate_delivery_eligibility_excludes_reversed_customer_receipt_postings(): void
