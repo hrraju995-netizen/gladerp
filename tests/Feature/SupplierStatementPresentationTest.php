@@ -39,6 +39,7 @@ class SupplierStatementPresentationTest extends TestCase
             'sales.customer-receipts.review',
             'sales.customer-receipts.post',
             'sales.credit-notes.refund',
+            'sales.credit-notes.refunds.reverse',
         ] as $routeName) {
             $this->assertNull($routes->getByName($routeName));
         }
@@ -352,6 +353,36 @@ class SupplierStatementPresentationTest extends TestCase
         $this->assertStringContainsString('max="100.00"', $html);
         $this->assertStringContainsString('name="refund_key"', $html);
         $this->assertStringContainsString('name="_token"', $html);
+    }
+
+    public function test_only_active_refunds_have_an_authorized_correction_form(): void
+    {
+        $this->withoutVite();
+        require base_path('routes/customer-settlements.php');
+        app('router')->getRoutes()->refreshNameLookups();
+        $refund = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+        $data = [
+            'customer' => (object) ['id' => 7, 'code' => 'CUS-001', 'name' => 'Retailer'],
+            'total_invoiced_bdt' => '1000.00', 'total_settled_bdt' => '750.00', 'total_credited_bdt' => '400.00',
+            'total_refunded_bdt' => '150.00', 'closing_receivable_bdt' => '0.00', 'invoices' => [],
+            'active_refunds' => [302 => $refund],
+            'lines' => [[
+                'entry_id' => 302, 'entry_key' => $refund, 'posting_date' => '2026-12-10', 'kind' => 'posting',
+                'reverses_entry_id' => null, 'source_type' => 'customer_credit_refund', 'source_id' => 'note:'.$refund,
+                'invoice_key' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'account_id' => 104, 'account_code' => 'AR',
+                'debit_bdt' => '150.00', 'credit_bdt' => '0.00', 'running_receivable_bdt' => '0.00',
+            ]],
+        ];
+        $this->assertStringNotContainsString('Reverse refund', view('preview.customer-statement', $data)->render());
+        Gate::define('accounting.journals.reverse', static fn (?object $user = null): bool => true);
+        $html = view('preview.customer-statement', $data)->render();
+        $this->assertStringContainsString(route('sales.credit-notes.refunds.reverse', [302, $refund]), $html);
+        $this->assertStringContainsString('name="reason" required', $html);
+        $this->assertStringContainsString('name="reversal_entry_key"', $html);
+        $this->assertStringContainsString('Restore 150.00 BDT', $html);
+        $this->assertStringContainsString('name="_token"', $html);
+        $data['active_refunds'] = [];
+        $this->assertStringNotContainsString('Reverse refund', view('preview.customer-statement', $data)->render());
     }
 
     public function test_drilldown_links_connect_statements_to_accounts_and_suppliers_when_routes_are_loaded(): void

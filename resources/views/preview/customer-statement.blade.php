@@ -32,6 +32,9 @@
         @endif
     </div>
 
+    @if(isset($errors) && $errors->any())
+        <p role="alert">{{ $errors->first() }}</p>
+    @endif
     @if(session('refund_status'))
         <p role="status">{{ session('refund_status') }}</p>
     @endif
@@ -40,9 +43,7 @@
             <section class="import-step-card">
                 <h3>Record a customer refund</h3>
                 <p>Record money already paid from cash or bank. This does not transfer funds. Refund limits on the same invoice share its available credit.</p>
-                @if(isset($errors) && $errors->any())
-                    <p role="alert">{{ $errors->first() }}</p>
-                @endif
+
                 @foreach($refund_options as $option)
                     <form method="post" action="{{ route('sales.credit-notes.refund', ['invoice' => $option['invoice_key'], 'note' => $option['credit_note_key']]) }}">
                         @csrf
@@ -177,7 +178,34 @@
                         <th scope="row">#{{ $line['entry_id'] }} · <code>{{ $line['entry_key'] }}</code></th>
                         <td>{{ \Illuminate\Support\Carbon::parse($line['posting_date'])->format('d-m-Y') }}</td>
                         <td>
-                            {{ $line['source_type'] === 'customer_credit_note' ? 'Customer Credit Note' : ($line['source_type'] === 'customer_credit_refund' ? 'Customer Refund' : ucfirst($line['kind'])) }}
+                            @if($line['source_type'] === 'customer_credit_refund')
+                                {{ $line['kind'] === 'reversal' ? 'Refund reversal' : 'Customer refund' }}
+                                @if($line['kind'] === 'reversal')
+                                    <p>{{ $line['reversal_reason'] ?? '' }}</p>
+                                @elseif(isset($active_refunds[$line['entry_id']]) && \Illuminate\Support\Facades\Route::has('sales.credit-notes.refunds.reverse'))
+                                    @can('accounting.journals.reverse')
+                                        <details>
+                                            <summary>Reverse refund</summary>
+                                            <form method="post" action="{{ route('sales.credit-notes.refunds.reverse', ['entry' => $line['entry_id'], 'refund' => $line['entry_key']]) }}">
+                                                @csrf
+                                                @php
+                                                    $retry = session('reversal_retry');
+                                                    $key = $retry && $retry['refund'] === $line['entry_key'] ? $retry['key'] : \Illuminate\Support\Str::uuid();
+                                                @endphp
+                                                <input type="hidden" name="reversal_entry_key" value="{{ $key }}">
+                                                <input type="hidden" name="reversal_date" value="{{ now('Asia/Dhaka')->format('Y-m-d') }}">
+                                                <p>Restore {{ $line['debit_bdt'] }} BDT to customer credit. This only corrects the ledger and does not recover funds.</p>
+                                                <label>Reason for correction <input name="reason" required maxlength="1000"></label>
+                                                <button type="submit">Confirm reversal of #{{ $line['entry_id'] }}</button>
+                                            </form>
+                                        </details>
+                                    @endcan
+                                @elseif(isset($active_refunds) && !isset($active_refunds[$line['entry_id']]))
+                                    (reversed)
+                                @endif
+                            @else
+                                {{ $line['source_type'] === 'customer_credit_note' ? 'Customer Credit Note' : ucfirst($line['kind']) }}
+                            @endif
                             @if($line['reverses_entry_id'] !== null)
                                 (reverses #{{ $line['reverses_entry_id'] }})
                             @endif

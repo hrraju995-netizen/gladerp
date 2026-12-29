@@ -2,6 +2,7 @@
 
 use App\Http\AuthenticationJsonResponse;
 use App\Http\CustomerSettlementController;
+use App\Http\SupplierSettlementController;
 use Illuminate\Support\Facades\Route;
 
 /** Inactive: not loaded by bootstrap or providers; no posting permissions are granted. */
@@ -13,6 +14,9 @@ Route::middleware(['web', 'auth:web', 'account.active', 'auth.mfa'])
 
         Route::post('sales/invoices/{invoice}/credit-notes/{note}/refunds', [CustomerSettlementController::class, 'refundCreditNote'])
             ->whereUuid('invoice')->whereUuid('note')->name('sales.credit-notes.refund');
+
+        Route::post('accounting/customer-refunds/{entry}/{refund}/reverse', [SupplierSettlementController::class, 'reverseJournalEntry'])
+            ->whereNumber('entry')->whereUuid('refund')->name('sales.credit-notes.refunds.reverse');
 
         Route::get('accounting/receivable-aging', [CustomerSettlementController::class, 'receivableAging'])
             ->name('accounting.receivable-aging');

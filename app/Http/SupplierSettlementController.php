@@ -10,6 +10,7 @@ use App\TradeOrderInput;
 use Closure;
 use DomainException;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Gate;
@@ -211,7 +212,7 @@ final class SupplierSettlementController
         });
     }
 
-    public function reverseJournalEntry(Request $request, string $entry): JsonResponse
+    public function reverseJournalEntry(Request $request, string $entry, ?string $refund = null): JsonResponse|RedirectResponse
     {
         Gate::authorize('accounting.journals.reverse');
         $data = Validator::make([
@@ -225,7 +226,7 @@ final class SupplierSettlementController
             'payload.reason' => ['required', 'string', 'max:1000', 'not_regex:/[[:cntrl:]]/u', 'regex:/\S/u'],
         ])->validate();
 
-        return $this->respond(function (SupplierSettlementService $service) use ($request, $data): JsonResponse {
+        $response = $this->respond(function (SupplierSettlementService $service) use ($request, $data, $refund): JsonResponse {
             $payload = $data['payload'];
             $result = $service->reversePostedJournalEntry(
                 $request,
@@ -233,10 +234,20 @@ final class SupplierSettlementController
                 $payload['reversal_entry_key'],
                 $payload['reversal_date'],
                 $payload['reason'],
+                $refund,
             );
 
             return new JsonResponse(['data' => $result], $result['replayed'] ? 200 : 201, ['Cache-Control' => 'no-store']);
         });
+        if ($refund === null || $request->expectsJson()) {
+            return $response;
+        }
+        if (! $response->isSuccessful()) {
+            return back()->withErrors(['reversal' => 'Refund reversal not confirmed. Check the original journal before retrying.'])
+                ->with('reversal_retry', ['refund' => $refund, 'key' => $data['payload']['reversal_entry_key']]);
+        }
+
+        return back()->with('refund_status', 'Refund reversed in journal #'.$response->getData(true)['data']['reversal_entry_id']);
     }
 
     /** @return array<string, mixed> */

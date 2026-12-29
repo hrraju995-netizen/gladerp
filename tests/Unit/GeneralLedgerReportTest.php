@@ -540,6 +540,32 @@ class GeneralLedgerReportTest extends TestCase
         $this->assertSame([], $refunded['refund_options']);
         $this->assertSame('0.00', GeneralLedgerReport::customerReceivableAging('2026-12-31', $accounts, [...$entries, $credit, $refund])['total_outstanding_bdt']);
 
+        $this->assertSame([5 => $refundKey], $refunded['active_refunds']);
+        $correction = $refund->reverse(6, '60000000-0000-4000-8000-000000000006', '2026-12-15', 9, 'Refund entered in error');
+        $correctedEntries = [...$entries, $credit, $refund, $correction];
+        $restored = GeneralLedgerReport::customerStatement(7, $accounts, $correctedEntries);
+        $this->assertSame([], $restored['active_refunds']);
+        $this->assertSame('0.00', $restored['total_refunded_bdt']);
+        $this->assertSame($credited['refund_options'], $restored['refund_options']);
+        $this->assertSame('-150.00', $restored['closing_receivable_bdt']);
+        $this->assertSame('Refund entered in error', $restored['lines'][4]['reversal_reason']);
+        $this->assertSame('0.00', GeneralLedgerReport::customerReceivableAging('2026-12-14', $accounts, $correctedEntries)['total_outstanding_bdt']);
+        $this->assertSame('-150.00', GeneralLedgerReport::customerReceivableAging('2026-12-15', $accounts, $correctedEntries)['total_outstanding_bdt']);
+        foreach ([102, 104] as $account) {
+            $this->assertSame(GeneralLedgerReport::accountStatement($account, $accounts, [...$entries, $credit])['closing_balance_bdt'],
+                GeneralLedgerReport::accountStatement($account, $accounts, $correctedEntries)['closing_balance_bdt']);
+        }
+
+        $secondKey = '60000000-0000-4000-8000-000000000007';
+        $partial = PostedJournalEntry::posting(7, $secondKey, 'customer_credit_refund', $credit->entryKey.':'.$secondKey, '2026-12-16', 9, [
+            ['account_id' => 104, 'side' => 'debit', 'amount_bdt' => '40.00', 'customer_id' => 7, 'invoice_key' => $invoiceMain],
+            ['account_id' => 102, 'side' => 'credit', 'amount_bdt' => '40.00'],
+        ]);
+        $reissued = GeneralLedgerReport::customerStatement(7, $accounts, [...$correctedEntries, $partial]);
+        $this->assertSame([7 => $secondKey], $reissued['active_refunds']);
+        $this->assertSame('40.00', $reissued['total_refunded_bdt']);
+        $this->assertSame('110.00', $reissued['refund_options'][0]['available_bdt']);
+
         $arStatement = GeneralLedgerReport::accountStatement(104, $accounts, $entries);
         $this->assertSame('1000.00', $arStatement['debit_movement_bdt']);
         $this->assertSame('250.00', $arStatement['credit_movement_bdt']);

@@ -7,6 +7,7 @@ namespace App;
 use Brick\Math\BigDecimal;
 use DomainException;
 use Illuminate\Database\Connection;
+use Illuminate\Database\Query\JoinClause;
 
 /** The invoice posting is locked before reading any settlement or refund balances. */
 final class CustomerCreditRefund
@@ -111,7 +112,12 @@ final class CustomerCreditRefund
     {
         return $this->connection->table('journal_entry_lines as rf')->useWritePdo()
             ->join('journal_entries as refund', 'refund.id', '=', 'rf.journal_entry_id')
-            ->leftJoin('journal_entries as rev', 'rev.reverses_entry_id', '=', 'refund.id')
+            ->leftJoin('journal_entries as rev', static function (JoinClause $join) use ($through): void {
+                $join->on('rev.reverses_entry_id', '=', 'refund.id');
+                if ($through !== null) {
+                    $join->where('rev.posting_date', '<=', $through);
+                }
+            })
             ->where('refund.source_type', self::SOURCE)->where('refund.kind', 'posting')->whereNull('rev.id')
             ->when($through !== null, fn ($query) => $query->where('refund.posting_date', '<=', $through))
             ->where('rf.side', 'debit')->whereIn('rf.invoice_key', $keys)

@@ -523,6 +523,7 @@ final class SupplierSettlementService
         string $reversalEntryKey,
         string $reversalDate,
         string $reason,
+        ?string $refundKey = null,
     ): array {
         $this->requireUuid($reversalEntryKey);
         $normalizedDate = SupplierPaymentDocument::validateCalendarDate($reversalDate);
@@ -536,7 +537,7 @@ final class SupplierSettlementService
             $request,
             'accounting.journals.reverse',
             'Journal reversal was not confirmed. Check the original entry before retrying.',
-            function (int $actor) use ($journalEntryId, $reversalEntryKey, $normalizedDate, $trimmedReason): array {
+            function (int $actor) use ($journalEntryId, $reversalEntryKey, $normalizedDate, $trimmedReason, $refundKey): array {
                 $this->assertPostingDateOpen($normalizedDate);
                 $originalRow = $this->connection->table('journal_entries')->useWritePdo()
                     ->where('id', $journalEntryId)->lockForUpdate()->first();
@@ -547,8 +548,17 @@ final class SupplierSettlementService
                     throw new DomainException('Reversal date cannot precede the original posting date.');
                 }
 
-                if (in_array($originalRow->source_type, [CustomerCreditNote::SOURCE, CustomerCreditRefund::SOURCE], true)) {
-                    throw new DomainException('Credit notes and refunds require a linked correction.');
+                if ($originalRow->source_type === CustomerCreditNote::SOURCE) {
+                    throw new DomainException('Credit notes require a linked correction.');
+                }
+                $refundLines = null;
+                if ($refundKey !== null || $originalRow->source_type === CustomerCreditRefund::SOURCE) {
+                    if ($refundKey === null || $originalRow->source_type !== CustomerCreditRefund::SOURCE
+                        || $originalRow->entry_key !== $refundKey || $normalizedDate > now('Asia/Dhaka')->format('Y-m-d')) {
+                        throw new DomainException('Use the matching customer refund to record its reversal.');
+                    }
+                    $refundLines = $this->loadEntryLines($journalEntryId);
+                    $this->lockRefundScope($originalRow, $refundLines, $actor);
                 }
                 if ($originalRow->source_type === 'supplier_bill') {
                     $billPosting = $this->connection->table('supplier_bill_postings')->useWritePdo()
@@ -631,7 +641,7 @@ final class SupplierSettlementService
                     throw new DomainException('Reverse active Customer Receipts before reversing the posted Sales Invoice.');
                 }
 
-                $originalLines = $this->loadEntryLines($journalEntryId);
+                $originalLines = $refundLines ?? $this->loadEntryLines($journalEntryId);
                 $originalEntry = PostedJournalEntry::restore(
                     $journalEntryId,
                     $originalRow->entry_key,
@@ -1179,6 +1189,43 @@ final class SupplierSettlementService
             ->where('id', $supplierId)->sharedLock()->first(['is_active']);
         if ($warehouse === null || $warehouse->is_active !== true || $supplier === null || $supplier->is_active !== true) {
             throw new DomainException('Warehouse or supplier is inactive or unavailable.');
+        }
+    }
+
+    /** @param list<array<string,mixed>> $lines */
+    private function lockRefundScope(object $refund, array $lines, int $actor): void
+    {
+        $noteKey = explode(':', $refund->source_id, 2)[0];
+        $this->requireUuid($noteKey, $refund->entry_key);
+        if ($refund->source_id !== $noteKey.':'.$refund->entry_key || count($lines) !== 2
+            || $lines[0]['side'] !== 'debit' || $lines[0]['invoice_key'] === null || $lines[0]['customer_id'] === null
+            || $lines[1]['side'] !== 'credit' || $lines[1]['customer_id'] !== null || $lines[1]['supplier_id'] !== null
+            || $lines[0]['account_id'] === $lines[1]['account_id']) {
+            throw new DomainException('Invalid customer refund journal.');
+        }
+        $original = PostedJournalEntry::posting((int) $refund->id, $refund->entry_key, $refund->source_type,
+            $refund->source_id, $refund->posting_date, $this->identity($refund->posted_by), $lines);
+        if ($original->balancedTotalBdt !== $refund->balanced_total_bdt || ! hash_equals($original->fingerprint(), $refund->request_hash)) {
+            throw new DomainException('Refund journal requires reconciliation.');
+        }
+
+        $ar = $lines[0];
+        $invoice = $this->connection->table('sales_invoice_postings')->useWritePdo()
+            ->where('invoice_key', $ar['invoice_key'])->lockForUpdate()
+            ->first(['customer_id', 'warehouse_id', 'receivable_account_id', 'journal_entry_id']);
+        if (! $invoice || (int) $invoice->customer_id !== $ar['customer_id'] || (int) $invoice->receivable_account_id !== $ar['account_id']) {
+            throw new DomainException('Refund invoice scope mismatch.');
+        }
+        $this->requireWarehouseAssignment($actor, $this->identity($invoice->warehouse_id));
+        $note = $this->connection->table('journal_entries as note')->useWritePdo()
+            ->join('journal_entry_lines as allocation', 'allocation.journal_entry_id', '=', 'note.id')
+            ->where('note.entry_key', $noteKey)->where('note.kind', 'posting')->where('note.source_type', CustomerCreditNote::SOURCE)
+            ->where('allocation.invoice_key', $ar['invoice_key'])->where('allocation.customer_id', $ar['customer_id'])
+            ->where('allocation.account_id', $ar['account_id'])->where('allocation.side', 'credit')
+            ->where('allocation.amount_bdt', '>=', $ar['amount_bdt'])->sharedLock()->first(['note.id']);
+        if (! $note || $this->connection->table('journal_entries')->useWritePdo()
+            ->whereIn('reverses_entry_id', [$note->id, $invoice->journal_entry_id])->first(['id'])) {
+            throw new DomainException('Active credit note and invoice required.');
         }
     }
 

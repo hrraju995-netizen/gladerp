@@ -186,6 +186,7 @@ final class GeneralLedgerReport
         $totalCredited = BigDecimal::of('0.00');
         $totalRefunded = BigDecimal::of('0.00');
         $creditNotes = [];
+        $activeRefunds = [];
         $totalInvoiced = BigDecimal::zero()->toScale(2);
         $totalSettled = BigDecimal::zero()->toScale(2);
         $invoiceTotals = [];
@@ -231,6 +232,11 @@ final class GeneralLedgerReport
                     $invoiceTotals[$invoiceKey]['refunded'] = $invoiceTotals[$invoiceKey]['refunded']->plus($delta);
                     $totalRefunded = $totalRefunded->plus($delta);
                     $note = explode(':', $entry->sourceId, 2)[0];
+                    if ($entry->kind === 'posting') {
+                        $activeRefunds[$entry->entryId] = $entry->entryKey;
+                    } else {
+                        unset($activeRefunds[$entry->reversesEntryId]);
+                    }
                     $creditNotes[$invoiceKey][$note] = ($creditNotes[$invoiceKey][$note] ?? BigDecimal::zero())->minus($delta);
                 } elseif ($entry->sourceType === 'customer_receipt') {
                     $delta = $line['side'] === 'credit' ? $amount : $amount->negated();
@@ -258,6 +264,7 @@ final class GeneralLedgerReport
                     'debit_bdt' => $line['side'] === 'debit' ? $line['amount_bdt'] : '0.00',
                     'credit_bdt' => $line['side'] === 'credit' ? $line['amount_bdt'] : '0.00',
                     'running_receivable_bdt' => (string) $runningReceivable,
+                    ...($entry->sourceType === CustomerCreditRefund::SOURCE ? ['reversal_reason' => $entry->reversalReason] : []),
                 ];
             }
         }
@@ -300,6 +307,7 @@ final class GeneralLedgerReport
             'total_credited_bdt' => (string) $totalCredited,
             'total_refunded_bdt' => (string) $totalRefunded,
             'refund_options' => $refundOptions,
+            'active_refunds' => $activeRefunds,
             'total_settled_bdt' => (string) $totalSettled,
             'closing_receivable_bdt' => (string) $runningReceivable,
         ];
