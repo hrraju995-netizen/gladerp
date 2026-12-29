@@ -61,7 +61,7 @@ class TradeRegisterReportBoundaryTest extends TestCase
         $this->assertSame(1, $sales['reversed_documents']);
         $this->assertSame('100.00', $sales['total_amount_bdt']);
         $this->assertSame('150.00', $sales['total_settled_bdt']);
-        $this->assertSame('-50.00', $sales['total_outstanding_bdt']);
+        $this->assertSame('-20.00', $sales['total_outstanding_bdt']);
 
         [$salesExpService, $salesExpRequest, $salesExpTrace] = $this->registerFixture('sales');
         $salesCsv = $salesExpService->exportSalesRegisterCsv($salesExpRequest, 1, '2026-12-01', '2026-12-31');
@@ -173,6 +173,11 @@ class TradeRegisterReportBoundaryTest extends TestCase
                     'amount_bdt' => '250.00',
                     'posting_date' => '2026-12-11',
                 ]];
+            }
+            if (str_contains($sql, 'from "journal_entry_lines" as "transfer"')) {
+                $this->assertSame('2026-12-31', $bindings[0]);
+
+                return [(object) ['invoice_key' => self::INV_1, 'movement' => '30.00']];
             }
             if (str_contains($sql, 'from "journal_entry_lines" as "rf"')) {
                 $this->assertStringContainsString('"rev"."posting_date" <= ?', $sql);

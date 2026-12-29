@@ -566,6 +566,27 @@ class GeneralLedgerReportTest extends TestCase
         $this->assertSame('40.00', $reissued['total_refunded_bdt']);
         $this->assertSame('110.00', $reissued['refund_options'][0]['available_bdt']);
 
+        $target = PostedJournalEntry::posting(8, '60000000-0000-4000-8000-000000000008', 'sales_invoice', $invoice95Days, '2026-12-17', 9, [
+            ['account_id' => 104, 'side' => 'debit', 'amount_bdt' => '200.00', 'customer_id' => 7, 'invoice_key' => $invoice95Days],
+            ['account_id' => 401, 'side' => 'credit', 'amount_bdt' => '200.00'],
+        ]);
+        $key = '60000000-0000-4000-8000-000000000009';
+        $transfer = PostedJournalEntry::posting(9, $key, 'customer_credit_application', $credit->entryKey.':'.$key, '2026-12-18', 9, [
+            ['account_id' => 104, 'side' => 'debit', 'amount_bdt' => '60.00', 'customer_id' => 7, 'invoice_key' => $invoiceMain],
+            ['account_id' => 104, 'side' => 'credit', 'amount_bdt' => '60.00', 'customer_id' => 7, 'invoice_key' => $invoice95Days],
+        ]);
+        $beforeTransfer = [...$correctedEntries, $partial, $target];
+        $afterTransfer = [...$beforeTransfer, $transfer];
+        $applied = GeneralLedgerReport::customerStatement(7, $accounts, $afterTransfer);
+        $this->assertSame('50.00', $applied['refund_options'][0]['available_bdt']);
+        $this->assertSame([$invoice95Days => '140.00'], $applied['credit_targets']);
+        $this->assertSame('90.00', $applied['closing_receivable_bdt']);
+        $this->assertSame('90.00', GeneralLedgerReport::customerReceivableAging('2026-12-31', $accounts, $afterTransfer)['total_outstanding_bdt']);
+        foreach ([102, 104] as $account) {
+            $this->assertSame(GeneralLedgerReport::accountStatement($account, $accounts, $beforeTransfer)['closing_balance_bdt'],
+                GeneralLedgerReport::accountStatement($account, $accounts, $afterTransfer)['closing_balance_bdt']);
+        }
+
         $arStatement = GeneralLedgerReport::accountStatement(104, $accounts, $entries);
         $this->assertSame('1000.00', $arStatement['debit_movement_bdt']);
         $this->assertSame('250.00', $arStatement['credit_movement_bdt']);

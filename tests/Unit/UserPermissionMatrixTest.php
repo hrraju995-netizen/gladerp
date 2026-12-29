@@ -37,6 +37,7 @@ class UserPermissionMatrixTest extends TestCase
             'sales.invoices.determine_receivable',
             'sales.invoices.post',
             'sales.receipts.post',
+            'sales.credit-notes.apply',
             'sales.refunds.post',
             'inventory.transfers.dispatch_post',
             'inventory.transfers.receipts.post',
@@ -53,6 +54,8 @@ class UserPermissionMatrixTest extends TestCase
             $this->assertTrue(ErpPermissionCatalog::isKnown($expected), "Missing expected ability: {$expected}");
         }
 
+        $this->assertContains('sales.credit-notes.apply', ErpPermissionCatalog::baselineForRole(ErpRole::Accountant));
+        $this->assertNotContains('sales.credit-notes.apply', ErpPermissionCatalog::baselineForRole(ErpRole::Auditor));
         $this->assertContains('sales.refunds.post', ErpPermissionCatalog::baselineForRole(ErpRole::Accountant));
         $this->assertNotContains('sales.refunds.post', ErpPermissionCatalog::baselineForRole(ErpRole::Auditor));
         $this->assertFalse(ErpPermissionCatalog::isKnown('wildcard.*'));

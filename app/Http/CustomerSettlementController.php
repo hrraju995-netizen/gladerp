@@ -312,6 +312,38 @@ final class CustomerSettlementController
         });
     }
 
+    public function applyCreditNote(Request $request, string $invoice, string $note): JsonResponse|RedirectResponse
+    {
+        Gate::authorize('sales.credit-notes.apply');
+        $data = Validator::make(['invoice' => $invoice, 'note' => $note, 'payload' => $request->except('_token')], [
+            'invoice' => TradeOrderInput::keyRules(),
+            'note' => TradeOrderInput::keyRules(),
+            'payload' => ['required', 'array:application_key,target_invoice_key,amount_bdt,posting_date'],
+            'payload.application_key' => TradeOrderInput::keyRules(),
+            'payload.target_invoice_key' => [...TradeOrderInput::keyRules(), 'different:invoice'],
+            'payload.amount_bdt' => ['required', 'string', 'regex:'.SupplierPaymentDocument::AMOUNT_PATTERN],
+            'payload.posting_date' => ['required', 'string', 'date_format:Y-m-d'],
+        ])->validate()['payload'];
+
+        $response = $this->respond(function (CustomerSettlementService $service) use ($request, $invoice, $note, $data): JsonResponse {
+            $result = $service->applyCreditNote($request, $invoice, $data['target_invoice_key'], $note,
+                $data['application_key'], $data['amount_bdt'], $data['posting_date']);
+
+            return new JsonResponse(['data' => $result], $result['replayed'] ? 200 : 201, ['Cache-Control' => 'no-store']);
+        });
+        if ($request->expectsJson()) {
+            return $response;
+        }
+        if (! $response->isSuccessful()) {
+            return back()->withErrors(['application' => 'Credit application not confirmed. Check both balances and the journal before retrying.'])
+                ->with('application_retry', ['invoice' => $invoice, 'note' => $note, 'key' => $data['application_key']]);
+        }
+        $result = $response->getData(true)['data'];
+
+        return redirect()->route('accounting.customers.statement', ['customer' => $result['customer_id']])
+            ->with('application_status', 'Applied '.$result['amount_bdt'].' BDT to invoice '.$result['target_invoice_key'].'. Journal #'.$result['journal_entry_id']);
+    }
+
     public function refundCreditNote(Request $request, string $invoice, string $note): JsonResponse|RedirectResponse
     {
         Gate::authorize('sales.refunds.post');

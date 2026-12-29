@@ -187,6 +187,8 @@ final class GeneralLedgerReport
         $totalRefunded = BigDecimal::of('0.00');
         $creditNotes = [];
         $activeRefunds = [];
+        $postedInvoices = [];
+        $creditTargets = [];
         $totalInvoiced = BigDecimal::zero()->toScale(2);
         $totalSettled = BigDecimal::zero()->toScale(2);
         $invoiceTotals = [];
@@ -213,11 +215,15 @@ final class GeneralLedgerReport
                         'invoiced' => BigDecimal::zero()->toScale(2),
                         'credited' => BigDecimal::of('0.00'),
                         'refunded' => BigDecimal::of('0.00'),
+                        'transfer' => BigDecimal::of('0.00'),
                         'settled' => BigDecimal::zero()->toScale(2),
                     ];
                 }
 
                 if ($entry->sourceType === 'sales_invoice' || $isOpeningBalance) {
+                    if (! $isOpeningBalance) {
+                        $postedInvoices[$invoiceKey] = $entry->kind === 'posting';
+                    }
                     $delta = $line['side'] === 'debit' ? $amount : $amount->negated();
                     $invoiceTotals[$invoiceKey]['invoiced'] = $invoiceTotals[$invoiceKey]['invoiced']->plus($delta)->toScale(2);
                     $totalInvoiced = $totalInvoiced->plus($delta)->toScale(2);
@@ -227,6 +233,13 @@ final class GeneralLedgerReport
                     $totalCredited = $totalCredited->plus($delta);
                     $note = $entry->entryKey;
                     $creditNotes[$invoiceKey][$note] = ($creditNotes[$invoiceKey][$note] ?? BigDecimal::zero())->plus($delta);
+                } elseif ($entry->sourceType === CustomerCreditApplication::SOURCE) {
+                    $delta = $line['side'] === 'debit' ? $amount : $amount->negated();
+                    $invoiceTotals[$invoiceKey]['transfer'] = $invoiceTotals[$invoiceKey]['transfer']->plus($delta);
+                    if (($entry->kind === 'posting') === ($line['side'] === 'debit')) {
+                        $note = explode(':', $entry->sourceId, 2)[0];
+                        $creditNotes[$invoiceKey][$note] = ($creditNotes[$invoiceKey][$note] ?? BigDecimal::zero())->minus($delta);
+                    }
                 } elseif ($entry->sourceType === CustomerCreditRefund::SOURCE) {
                     $delta = $line['side'] === 'debit' ? $amount : $amount->negated();
                     $invoiceTotals[$invoiceKey]['refunded'] = $invoiceTotals[$invoiceKey]['refunded']->plus($delta);
@@ -272,7 +285,10 @@ final class GeneralLedgerReport
         $invoices = [];
         $refundOptions = [];
         foreach ($invoiceTotals as $invoiceKey => $totals) {
-            $outstanding = $totals['invoiced']->minus($totals['settled'])->minus($totals['credited'])->plus($totals['refunded'])->toScale(2);
+            $outstanding = $totals['invoiced']->minus($totals['settled'])->minus($totals['credited'])->plus($totals['refunded'])->plus($totals['transfer'])->toScale(2);
+            if (($postedInvoices[$invoiceKey] ?? false) && $outstanding->isPositive()) {
+                $creditTargets[$invoiceKey] = (string) $outstanding;
+            }
             foreach ($creditNotes[$invoiceKey] ?? [] as $note => $remaining) {
                 if ($remaining->isNegative()) {
                     throw new DomainException('Refund exceeds the credit note allocation.');
@@ -288,6 +304,7 @@ final class GeneralLedgerReport
             }
             $invoices[$invoiceKey] = [
                 'invoiced_bdt' => (string) $totals['invoiced'],
+                ...($totals['transfer']->isZero() ? [] : ['credit_movement_bdt' => (string) $totals['transfer']]),
                 ...($totals['refunded']->isZero() ? [] : ['refunded_bdt' => (string) $totals['refunded']]),
                 ...($totals['credited']->isZero() ? [] : ['credited_bdt' => (string) $totals['credited']]),
                 'settled_bdt' => (string) $totals['settled'],
@@ -307,6 +324,7 @@ final class GeneralLedgerReport
             'total_credited_bdt' => (string) $totalCredited,
             'total_refunded_bdt' => (string) $totalRefunded,
             'refund_options' => $refundOptions,
+            'credit_targets' => $creditTargets,
             'active_refunds' => $activeRefunds,
             'total_settled_bdt' => (string) $totalSettled,
             'closing_receivable_bdt' => (string) $runningReceivable,

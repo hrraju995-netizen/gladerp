@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App;
 
-use Brick\Math\BigDecimal;
 use DomainException;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Query\JoinClause;
@@ -54,7 +53,7 @@ final class CustomerCreditRefund
                 ->where('start_date', '<=', $date)->where('end_date', '>=', $date)
                 ->sharedLock()->get(['start_date', 'end_date']);
             FiscalPeriod::assertOpen($date, $locks);
-            $available = $this->available($invoice, $invoiceKey, $noteKey, $date);
+            $available = (new CustomerCreditApplication($this->connection))->available($invoice, $invoiceKey, $noteKey, $date);
             if ($available->compareTo($amount) < 0) {
                 throw new DomainException('Refund exceeds available customer credit.');
             }
@@ -64,44 +63,6 @@ final class CustomerCreditRefund
         return ['refund_key' => $refundKey, 'credit_note_key' => $noteKey, 'invoice_key' => $invoiceKey,
             'customer_id' => (string) $invoice['customer_id'], 'journal_entry_id' => (string) $id,
             'amount_bdt' => $amount, 'replayed' => $existing !== null];
-    }
-
-    /** @param array{customer_id:int,receivable_account_id:int,receivable_bdt:string,journal_entry_id:int,warehouse_id:int} $invoice */
-    private function available(array $invoice, string $invoiceKey, string $noteKey, string $date): BigDecimal
-    {
-        $rows = $this->connection->table('journal_entry_lines as ar')->useWritePdo()
-            ->join('journal_entries as j', 'j.id', '=', 'ar.journal_entry_id')
-            ->leftJoin('journal_entries as rev', 'rev.reverses_entry_id', '=', 'j.id')
-            ->where('ar.customer_id', $invoice['customer_id'])->where('ar.invoice_key', $invoiceKey)
-            ->where('j.kind', 'posting')->whereNull('rev.id')
-            ->get(['j.id', 'j.source_type', 'j.source_id', 'j.entry_key', 'j.posting_date', 'ar.side', 'ar.account_id', 'ar.amount_bdt']);
-        $balance = $note = BigDecimal::of('0.00');
-        $found = false;
-        foreach ($rows as $row) {
-            if ((int) $row->account_id !== $invoice['receivable_account_id'] || $row->posting_date > $date) {
-                throw new DomainException('Unreconciled invoice activity.');
-            }
-            $value = BigDecimal::of($row->amount_bdt);
-            if ($row->source_type === 'sales_invoice' && (int) $row->id === $invoice['journal_entry_id']
-                && $row->side === 'debit' && $row->source_id === $invoiceKey && $value->compareTo($invoice['receivable_bdt']) === 0) {
-                $found = true;
-                $balance = $balance->minus($value);
-            } elseif ($row->source_type === self::SOURCE && $row->side === 'debit') {
-                $balance = $balance->minus($value);
-                if (str_starts_with($row->source_id, $noteKey.':')) {
-                    $note = $note->minus($value);
-                }
-            } elseif (in_array($row->source_type, ['customer_receipt', CustomerCreditNote::SOURCE], true) && $row->side === 'credit') {
-                $balance = $balance->plus($value);
-                if ($row->source_type === CustomerCreditNote::SOURCE && $row->entry_key === $noteKey) {
-                    $note = $note->plus($value);
-                }
-            } else {
-                throw new DomainException('Unexpected invoice posting.');
-            }
-        }
-
-        return $found ? BigDecimal::min($balance, $note) : BigDecimal::zero();
     }
 
     /**

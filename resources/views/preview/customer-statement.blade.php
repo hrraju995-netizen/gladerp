@@ -35,6 +35,42 @@
     @if(isset($errors) && $errors->any())
         <p role="alert">{{ $errors->first() }}</p>
     @endif
+    @if(session('application_status'))
+        <p role="status">{{ session('application_status') }}</p>
+    @endif
+    @if(!empty($refund_options) && !empty($credit_targets) && \Illuminate\Support\Facades\Route::has('sales.credit-notes.apply'))
+        @can('sales.credit-notes.apply')
+            <section class="import-step-card">
+                <h3>Apply credit to another invoice</h3>
+                <p>Choose an outstanding invoice for this customer. The amount cannot exceed its balance or the available credit. No cash changes hands.</p>
+                @foreach($refund_options as $option)
+                    <form method="post" action="{{ route('sales.credit-notes.apply', ['invoice' => $option['invoice_key'], 'note' => $option['credit_note_key']]) }}">
+                        @csrf
+                        @php
+                            $retry = session('application_retry');
+                            $key = $retry && $retry['invoice'] === $option['invoice_key'] && $retry['note'] === $option['credit_note_key']
+                                ? $retry['key'] : \Illuminate\Support\Str::uuid();
+                        @endphp
+                        <input type="hidden" name="application_key" value="{{ $key }}">
+                        <input type="hidden" name="posting_date" value="{{ now('Asia/Dhaka')->format('Y-m-d') }}">
+                        <p>Credit note <code>{{ $option['credit_note_key'] }}</code> · From invoice <code>{{ $option['invoice_key'] }}</code></p>
+                        <label>Apply to
+                            <select name="target_invoice_key" required>
+                                <option value="">Select outstanding invoice</option>
+                                @foreach($credit_targets as $target => $due)
+                                    <option value="{{ $target }}">{{ $target }} · {{ $due }} BDT due</option>
+                                @endforeach
+                            </select>
+                        </label>
+                        <label>Available credit {{ $option['available_bdt'] }} BDT
+                            <input name="amount_bdt" type="number" step="0.01" min="0.01" max="{{ $option['available_bdt'] }}" required>
+                        </label>
+                        <button type="submit">Apply credit</button>
+                    </form>
+                @endforeach
+            </section>
+        @endcan
+    @endif
     @if(session('refund_status'))
         <p role="status">{{ session('refund_status') }}</p>
     @endif
@@ -135,6 +171,7 @@
                     <th scope="col">Posted receivable (BDT)</th>
                     <th scope="col">Credit notes (BDT)</th>
                     <th scope="col">Refunded (BDT)</th>
+                    <th scope="col">Credit transfer (out + / in − BDT)</th>
                     <th scope="col">Settled (BDT)</th>
                     <th scope="col">Invoice outstanding (BDT)</th>
                 </tr>
@@ -146,11 +183,12 @@
                         <td>{{ $invoiceSummary['invoiced_bdt'] }}</td>
                         <td>{{ $invoiceSummary['credited_bdt'] ?? '0.00' }}</td>
                         <td>{{ $invoiceSummary['refunded_bdt'] ?? '0.00' }}</td>
+                        <td>{{ $invoiceSummary['credit_movement_bdt'] ?? '0.00' }}</td>
                         <td>{{ $invoiceSummary['settled_bdt'] }}</td>
                         <td>{{ $invoiceSummary['outstanding_bdt'] }}</td>
                     </tr>
                 @empty
-                    <tr><td colspan="6">No posted sales invoices or receipts recorded for this customer.</td></tr>
+                    <tr><td colspan="7">No posted sales invoices or receipts recorded for this customer.</td></tr>
                 @endforelse
             </tbody>
         </table>
@@ -178,7 +216,9 @@
                         <th scope="row">#{{ $line['entry_id'] }} · <code>{{ $line['entry_key'] }}</code></th>
                         <td>{{ \Illuminate\Support\Carbon::parse($line['posting_date'])->format('d-m-Y') }}</td>
                         <td>
-                            @if($line['source_type'] === 'customer_credit_refund')
+                            @if($line['source_type'] === 'customer_credit_application')
+                                {{ $line['debit_bdt'] === '0.00' ? 'Credit applied' : 'Credit transferred out' }}
+                            @elseif($line['source_type'] === 'customer_credit_refund')
                                 {{ $line['kind'] === 'reversal' ? 'Refund reversal' : 'Customer refund' }}
                                 @if($line['kind'] === 'reversal')
                                     <p>{{ $line['reversal_reason'] ?? '' }}</p>

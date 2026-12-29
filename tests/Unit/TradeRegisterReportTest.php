@@ -160,6 +160,21 @@ class TradeRegisterReportTest extends TestCase
         $this->assertSame('collected', $register['documents'][0]['status']);
         $this->assertSame('unpaid', $register['documents'][1]['status']);
 
+        $invoices[0]->credited_bdt = '300.00';
+        $invoices[0]->credit_movement_bdt = '300.00';
+        $invoices[1]->credit_movement_bdt = '-300.00';
+        $applied = TradeRegisterReport::salesRegister(1, '2026-12-01', '2026-12-31', $customers, $invoices, $receipts);
+        $this->assertSame('0.00', $applied['total_outstanding_bdt']);
+        $this->assertSame('1000.00', $applied['total_settled_bdt']);
+        $this->assertSame('settled_with_credit', $applied['documents'][1]['status']);
+        $this->assertSame(['0.00', '0.00'], array_column($applied['documents'], 'outstanding_bdt'));
+
+        $invoices[1]->credited_bdt = '80.00';
+        $invoices[1]->refunded_bdt = '50.00';
+        $afterReturn = TradeRegisterReport::salesRegister(1, '2026-12-01', '2026-12-31', $customers, $invoices, $receipts);
+        $this->assertSame('-30.00', $afterReturn['total_outstanding_bdt']);
+        $this->assertSame('950.00', $afterReturn['total_settled_bdt']);
+
         $csv = TradeRegisterReport::toSafeCsv(
             ['Party', 'Formula', 'Plus', 'Minus', 'At', 'Amount'],
             [['=SUM(A1) Store', '+cmd', '-1+1', '@evil', "\tTab", '1000.00']],

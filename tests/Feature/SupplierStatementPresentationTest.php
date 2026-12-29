@@ -38,6 +38,7 @@ class SupplierStatementPresentationTest extends TestCase
             'sales.customer-receipts.update',
             'sales.customer-receipts.review',
             'sales.customer-receipts.post',
+            'sales.credit-notes.apply',
             'sales.credit-notes.refund',
             'sales.credit-notes.refunds.reverse',
         ] as $routeName) {
@@ -346,6 +347,14 @@ class SupplierStatementPresentationTest extends TestCase
             'total_refunded_bdt' => '50.00', 'closing_receivable_bdt' => '-100.00', 'invoices' => [], 'lines' => [],
             'refund_options' => [['invoice_key' => $invoice, 'credit_note_key' => $note, 'available_bdt' => '100.00']],
         ];
+        $target = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+        $data['credit_targets'] = [$target => '60.00'];
+        $this->assertStringNotContainsString('Apply credit', view('preview.customer-statement', $data)->render());
+        Gate::define('sales.credit-notes.apply', static fn (?object $user = null): bool => true);
+        $application = view('preview.customer-statement', $data)->render();
+        $this->assertStringContainsString(route('sales.credit-notes.apply', [$invoice, $note]), $application);
+        $this->assertStringContainsString($target.' · 60.00 BDT due', $application);
+        $this->assertStringContainsString('name="application_key"', $application);
         $this->assertStringNotContainsString('Record refund', view('preview.customer-statement', $data)->render());
         Gate::define('sales.refunds.post', static fn (?object $user = null): bool => true);
         $html = view('preview.customer-statement', $data)->render();

@@ -548,7 +548,7 @@ final class SupplierSettlementService
                     throw new DomainException('Reversal date cannot precede the original posting date.');
                 }
 
-                if ($originalRow->source_type === CustomerCreditNote::SOURCE) {
+                if (in_array($originalRow->source_type, [CustomerCreditNote::SOURCE, CustomerCreditApplication::SOURCE], true)) {
                     throw new DomainException('Credit notes require a linked correction.');
                 }
                 $refundLines = null;
@@ -602,8 +602,9 @@ final class SupplierSettlementService
                         throw new DomainException('Posted Customer Receipt link is missing.');
                     }
                     $this->requireWarehouseAssignment($actor, $this->identity($receiptPosting->warehouse_id));
-                    if ((new CustomerCreditRefund($this->connection))->totals([$receiptLookup->invoice_key]) !== []) {
-                        throw new DomainException('Reconcile the customer refund before reversing this receipt.');
+                    if ((new CustomerCreditRefund($this->connection))->totals([$receiptLookup->invoice_key]) !== []
+                        || (new CustomerCreditApplication($this->connection))->movements([$receiptLookup->invoice_key]) !== []) {
+                        throw new DomainException('Reconcile linked refunds or credit applications before reversing this receipt.');
                     }
                 }
 
@@ -637,7 +638,8 @@ final class SupplierSettlementService
                     throw new DomainException('Reverse active Supplier Payments before reversing the posted Supplier Bill.');
                 }
                 if ($originalRow->source_type === 'sales_invoice' && ($this->activeSettledAmountForInvoice($originalRow->source_id)->isPositive()
-                    || (new CustomerCreditNote($this->connection))->totals([$originalRow->source_id]) !== [])) {
+                    || (new CustomerCreditNote($this->connection))->totals([$originalRow->source_id]) !== []
+                    || (new CustomerCreditApplication($this->connection))->movements([$originalRow->source_id]) !== [])) {
                     throw new DomainException('Reverse active Customer Receipts before reversing the posted Sales Invoice.');
                 }
 

@@ -213,6 +213,7 @@ final class TradeRegisterReport
                 'journal_entry_id' => $journalEntryId,
                 'posting_date' => $postingDate,
                 'posted_amount' => $amount,
+                'transfer' => BigDecimal::of($docKeyField === 'invoice_key' ? ($row['credit_movement_bdt'] ?? '0.00') : '0.00')->toScale(2),
                 'refunded' => BigDecimal::of($docKeyField === 'invoice_key' ? ($row['refunded_bdt'] ?? '0.00') : '0.00')->toScale(2),
                 'credited' => BigDecimal::of($docKeyField === 'invoice_key' ? ($row['credited_bdt'] ?? '0.00') : '0.00')->toScale(2),
             ];
@@ -263,7 +264,7 @@ final class TradeRegisterReport
         foreach ($docsByKey as $docKey => $doc) {
             $isReversed = isset($reversedSet[$doc['journal_entry_id']]);
             $settled = $settledByDoc[$docKey] ?? $zero;
-            if ($isReversed && (! $settled->isZero() || ! $doc['credited']->isZero() || ! $doc['refunded']->isZero())) {
+            if ($isReversed && (! $settled->isZero() || ! $doc['credited']->isZero() || ! $doc['refunded']->isZero() || ! $doc['transfer']->isZero())) {
                 throw new DomainException('Reversed trade document cannot retain non-reversed settlements.');
             }
 
@@ -282,14 +283,19 @@ final class TradeRegisterReport
                 }
                 $effectiveAmount = $doc['posted_amount']->minus($doc['credited']);
                 if ($doc['refunded']->isNegative() || $doc['refunded']->compareTo($doc['credited']) > 0
-                    || $doc['refunded']->compareTo($settled) > 0) {
+                    || $doc['refunded']->compareTo($settled->minus($doc['transfer'])) > 0) {
                     throw new DomainException('Invalid refund on sales invoice.');
                 }
                 $settledAmount = $settled->minus($doc['refunded']);
-                $outstanding = $effectiveAmount->minus($settledAmount)->toScale(2);
-                $status = $outstanding->isNegative() ? 'customer_credit' : ($outstanding->isZero()
-                    ? $fullySettledStatus
-                    : ($settledAmount->isZero() ? 'unpaid' : $partiallySettledStatus));
+                $outstanding = $effectiveAmount->minus($settledAmount)->plus($doc['transfer'])->toScale(2);
+                $status = match (true) {
+                    $outstanding->isNegative() => 'customer_credit',
+                    $outstanding->isZero() && $doc['transfer']->isNegative() => 'settled_with_credit',
+                    $outstanding->isZero() => $fullySettledStatus,
+                    $doc['transfer']->isNegative() => 'partially_settled_with_credit',
+                    $settledAmount->isZero() => 'unpaid',
+                    default => $partiallySettledStatus,
+                };
                 $activeDocs++;
             }
 
@@ -326,7 +332,7 @@ final class TradeRegisterReport
                 'journal_entry_id' => $doc['journal_entry_id'],
                 'posting_date' => $doc['posting_date'],
                 'posted_amount_bdt' => (string) $doc['posted_amount'],
-                ...($docKeyField === 'invoice_key' ? ['credited_bdt' => (string) $doc['credited'], 'refunded_bdt' => (string) $doc['refunded']] : []),
+                ...($docKeyField === 'invoice_key' ? ['credit_movement_bdt' => (string) $doc['transfer'], 'credited_bdt' => (string) $doc['credited'], 'refunded_bdt' => (string) $doc['refunded']] : []),
                 'effective_amount_bdt' => (string) $effectiveAmount,
                 'settled_bdt' => (string) $settledAmount,
                 'outstanding_bdt' => (string) $outstanding,

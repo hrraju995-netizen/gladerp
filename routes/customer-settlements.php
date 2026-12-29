@@ -12,6 +12,9 @@ Route::middleware(['web', 'auth:web', 'account.active', 'auth.mfa'])
             ->whereNumber('customer')
             ->name('accounting.customers.statement');
 
+        Route::post('sales/invoices/{invoice}/credit-notes/{note}/applications', [CustomerSettlementController::class, 'applyCreditNote'])
+            ->whereUuid('invoice')->whereUuid('note')->name('sales.credit-notes.apply');
+
         Route::post('sales/invoices/{invoice}/credit-notes/{note}/refunds', [CustomerSettlementController::class, 'refundCreditNote'])
             ->whereUuid('invoice')->whereUuid('note')->name('sales.credit-notes.refund');
 

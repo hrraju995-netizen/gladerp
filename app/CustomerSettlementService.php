@@ -931,6 +931,26 @@ final class CustomerSettlementService
     }
 
     /** @return array<string,string|bool> */
+    public function applyCreditNote(Request $request, string $from, string $to, string $note, string $key, string $amount, string $date): array
+    {
+        $this->requireUuid($from, $to, $note, $key);
+        $amount = SupplierPaymentDocument::normalizeAmount($amount);
+        $date = SupplierPaymentDocument::validateCalendarDate($date);
+
+        return $this->inTransaction($request, 'sales.credit-notes.apply', 'Credit application not confirmed. Check the original key.',
+            function (int $actor) use ($from, $to, $note, $key, $amount, $date): array {
+                $keys = [$from, $to];
+                sort($keys, SORT_STRING);
+                $invoices = [];
+                foreach ($keys as $invoiceKey) {
+                    $invoices[$invoiceKey] = $this->lockActivePostedInvoice($actor, $invoiceKey);
+                }
+
+                return (new CustomerCreditApplication($this->connection))->post($invoices, $from, $to, $note, $key, $amount, $date, $actor);
+            });
+    }
+
+    /** @return array<string,string|bool> */
     public function refundCreditNote(Request $request, string $invoiceKey, string $noteKey, string $refundKey, string $method, string $amount, string $date): array
     {
         $this->requireUuid($invoiceKey, $noteKey, $refundKey);
@@ -1267,7 +1287,8 @@ final class CustomerSettlementService
         $settled = $this->activeSettledAmountForInvoice($invoiceKey);
         $credit = (new CustomerCreditNote($this->connection))->totals([$invoiceKey])[$invoiceKey] ?? '0.00';
         $refunded = (new CustomerCreditRefund($this->connection))->totals([$invoiceKey])[$invoiceKey] ?? '0.00';
-        $outstanding = $invoiced->minus($settled)->minus($credit)->plus($refunded)->toScale(2);
+        $movement = (new CustomerCreditApplication($this->connection))->movements([$invoiceKey])[$invoiceKey] ?? '0.00';
+        $outstanding = $invoiced->minus($settled)->minus($credit)->plus($refunded)->plus($movement)->toScale(2);
         if ($settled->compareTo($invoiced) > 0 || $invoiced->compareTo($credit) < 0) {
             throw new DomainException('Posted settlements exceed the posted Sales Invoice receivable.');
         }
