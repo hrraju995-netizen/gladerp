@@ -88,6 +88,7 @@ final class ErpPermissionCatalog
         'accounting.period-locks' => ['view', 'create', 'edit', 'submit', 'approve', 'return', 'execute'],
         'purchase.payments' => ['create', 'edit', 'submit', 'approve', 'return', 'post'],
         'sales.invoices' => ['create', 'edit', 'submit', 'approve', 'return', 'determine_receivable', 'post'],
+        'sales.refunds' => ['post'],
         'sales.receipts' => ['create', 'edit', 'submit', 'approve', 'return', 'post'],
     ];
 
@@ -235,6 +236,7 @@ final class ErpPermissionCatalog
                 'sales.fulfilments.view',
                 'sales.invoices.create', 'sales.invoices.edit', 'sales.invoices.submit', 'sales.invoices.approve', 'sales.invoices.return',
                 'sales.invoices.determine_receivable', 'sales.invoices.post',
+                'sales.refunds.post',
                 'sales.receipts.create', 'sales.receipts.edit', 'sales.receipts.submit', 'sales.receipts.approve', 'sales.receipts.return', 'sales.receipts.post',
                 'sales.reports.view', 'sales.reports.export',
                 'accounting.accounts.view', 'accounting.accounts.create',

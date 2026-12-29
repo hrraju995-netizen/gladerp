@@ -11,6 +11,9 @@ Route::middleware(['web', 'auth:web', 'account.active', 'auth.mfa'])
             ->whereNumber('customer')
             ->name('accounting.customers.statement');
 
+        Route::post('sales/invoices/{invoice}/credit-notes/{note}/refunds', [CustomerSettlementController::class, 'refundCreditNote'])
+            ->whereUuid('invoice')->whereUuid('note')->name('sales.credit-notes.refund');
+
         Route::get('accounting/receivable-aging', [CustomerSettlementController::class, 'receivableAging'])
             ->name('accounting.receivable-aging');
     });

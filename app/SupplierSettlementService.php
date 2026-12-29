@@ -547,8 +547,8 @@ final class SupplierSettlementService
                     throw new DomainException('Reversal date cannot precede the original posting date.');
                 }
 
-                if ($originalRow->source_type === CustomerCreditNote::SOURCE) {
-                    throw new DomainException('A return credit note cannot be reversed independently of its stock return.');
+                if (in_array($originalRow->source_type, [CustomerCreditNote::SOURCE, CustomerCreditRefund::SOURCE], true)) {
+                    throw new DomainException('Credit notes and refunds require a linked correction.');
                 }
                 if ($originalRow->source_type === 'supplier_bill') {
                     $billPosting = $this->connection->table('supplier_bill_postings')->useWritePdo()
@@ -592,6 +592,9 @@ final class SupplierSettlementService
                         throw new DomainException('Posted Customer Receipt link is missing.');
                     }
                     $this->requireWarehouseAssignment($actor, $this->identity($receiptPosting->warehouse_id));
+                    if ((new CustomerCreditRefund($this->connection))->totals([$receiptLookup->invoice_key]) !== []) {
+                        throw new DomainException('Reconcile the customer refund before reversing this receipt.');
+                    }
                 }
 
                 $this->postingAuthorization->authorizeJournalReversal(

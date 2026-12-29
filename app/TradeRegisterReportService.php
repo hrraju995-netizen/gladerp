@@ -188,7 +188,9 @@ final class TradeRegisterReportService
 
                 if ($kind === TradeOrderKind::Sales && $docKeys !== []) {
                     $credits = (new CustomerCreditNote($this->connection))->totals($docKeys, $to);
+                    $refunds = (new CustomerCreditRefund($this->connection))->totals($docKeys, $to);
                     foreach ($postedDocs as $doc) {
+                        $doc->refunded_bdt = $refunds[$doc->invoice_key] ?? '0.00';
                         $doc->credited_bdt = $credits[$doc->invoice_key] ?? '0.00';
                     }
                 }
@@ -278,7 +280,7 @@ final class TradeRegisterReportService
             $kind === 'purchase' ? 'Supplier Code' : 'Customer Code',
             $kind === 'purchase' ? 'Supplier Name' : 'Customer Name',
             'Posted Amount (BDT)',
-            ...($kind === 'sales' ? ['Credit Notes (BDT)'] : []),
+            ...($kind === 'sales' ? ['Credit Notes (BDT)', 'Refunds (BDT)'] : []),
             'Effective Amount (BDT)',
             'Settled (BDT)',
             'Outstanding (BDT)',
@@ -294,7 +296,7 @@ final class TradeRegisterReportService
                 $doc['party_code'],
                 $doc['party_name'],
                 $doc['posted_amount_bdt'],
-                ...($kind === 'sales' ? [$doc['credited_bdt']] : []),
+                ...($kind === 'sales' ? [$doc['credited_bdt'], $doc['refunded_bdt']] : []),
                 $doc['effective_amount_bdt'],
                 $doc['settled_bdt'],
                 $doc['outstanding_bdt'],

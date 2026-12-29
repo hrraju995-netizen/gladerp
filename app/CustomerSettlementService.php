@@ -930,6 +930,21 @@ final class CustomerSettlementService
         );
     }
 
+    /** @return array<string,string|bool> */
+    public function refundCreditNote(Request $request, string $invoiceKey, string $noteKey, string $refundKey, string $method, string $amount, string $date): array
+    {
+        $this->requireUuid($invoiceKey, $noteKey, $refundKey);
+        $amount = SupplierPaymentDocument::normalizeAmount($amount);
+        $date = SupplierPaymentDocument::validateCalendarDate($date);
+
+        return $this->inTransaction($request, 'sales.refunds.post', 'Refund not confirmed. Reconcile the original refund key.',
+            function (int $actor) use ($invoiceKey, $noteKey, $refundKey, $method, $amount, $date): array {
+                $invoice = $this->lockActivePostedInvoice($actor, $invoiceKey);
+
+                return (new CustomerCreditRefund($this->connection))->post($invoice, $invoiceKey, $noteKey, $refundKey, $method, $amount, $date, $actor);
+            });
+    }
+
     /**
      * Derive a customer's statement and per-invoice outstanding balances from posted GL entries.
      *
@@ -1251,7 +1266,8 @@ final class CustomerSettlementService
         $invoiced = BigDecimal::of($postedReceivableBdt)->toScale(2);
         $settled = $this->activeSettledAmountForInvoice($invoiceKey);
         $credit = (new CustomerCreditNote($this->connection))->totals([$invoiceKey])[$invoiceKey] ?? '0.00';
-        $outstanding = $invoiced->minus($settled)->minus($credit)->toScale(2);
+        $refunded = (new CustomerCreditRefund($this->connection))->totals([$invoiceKey])[$invoiceKey] ?? '0.00';
+        $outstanding = $invoiced->minus($settled)->minus($credit)->plus($refunded)->toScale(2);
         if ($settled->compareTo($invoiced) > 0 || $invoiced->compareTo($credit) < 0) {
             throw new DomainException('Posted settlements exceed the posted Sales Invoice receivable.');
         }

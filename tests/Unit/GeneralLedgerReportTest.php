@@ -528,6 +528,18 @@ class GeneralLedgerReportTest extends TestCase
         $this->assertSame('-150.00', $credited['closing_receivable_bdt']);
         $this->assertSame('-150.00', GeneralLedgerReport::customerReceivableAging('2026-12-31', $accounts, [...$entries, $credit])['total_outstanding_bdt']);
 
+        $this->assertSame('150.00', $credited['refund_options'][0]['available_bdt']);
+        $refundKey = '60000000-0000-4000-8000-000000000005';
+        $refund = PostedJournalEntry::posting(5, $refundKey, 'customer_credit_refund', $credit->entryKey.':'.$refundKey, '2026-12-14', 9, [
+            ['account_id' => 104, 'side' => 'debit', 'amount_bdt' => '150.00', 'customer_id' => 7, 'invoice_key' => $invoiceMain],
+            ['account_id' => 102, 'side' => 'credit', 'amount_bdt' => '150.00'],
+        ]);
+        $refunded = GeneralLedgerReport::customerStatement(7, $accounts, [...$entries, $credit, $refund]);
+        $this->assertSame('150.00', $refunded['total_refunded_bdt']);
+        $this->assertSame('0.00', $refunded['closing_receivable_bdt']);
+        $this->assertSame([], $refunded['refund_options']);
+        $this->assertSame('0.00', GeneralLedgerReport::customerReceivableAging('2026-12-31', $accounts, [...$entries, $credit, $refund])['total_outstanding_bdt']);
+
         $arStatement = GeneralLedgerReport::accountStatement(104, $accounts, $entries);
         $this->assertSame('1000.00', $arStatement['debit_movement_bdt']);
         $this->assertSame('250.00', $arStatement['credit_movement_bdt']);

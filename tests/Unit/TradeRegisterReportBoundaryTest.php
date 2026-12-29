@@ -59,13 +59,14 @@ class TradeRegisterReportBoundaryTest extends TestCase
         $this->assertSame([], $salesTrace->unexpected);
         $this->assertSame(1, $sales['active_documents']);
         $this->assertSame(1, $sales['reversed_documents']);
-        $this->assertSame('875.00', $sales['total_amount_bdt']);
-        $this->assertSame('250.00', $sales['total_settled_bdt']);
-        $this->assertSame('625.00', $sales['total_outstanding_bdt']);
+        $this->assertSame('100.00', $sales['total_amount_bdt']);
+        $this->assertSame('150.00', $sales['total_settled_bdt']);
+        $this->assertSame('-50.00', $sales['total_outstanding_bdt']);
 
         [$salesExpService, $salesExpRequest, $salesExpTrace] = $this->registerFixture('sales');
         $salesCsv = $salesExpService->exportSalesRegisterCsv($salesExpRequest, 1, '2026-12-01', '2026-12-31');
         $this->assertSame(['sales.reports.export', 'sales.reports.export'], $salesExpTrace->abilities);
+        $this->assertStringContainsString('Refunds (BDT)', $salesCsv['csv']);
         $this->assertSame('sales-register-WH-DHAKA-2026-12-01-to-2026-12-31.csv', $salesCsv['filename']);
         $this->assertStringContainsString('"\'=Padma Store"', $salesCsv['csv']);
     }
@@ -173,8 +174,11 @@ class TradeRegisterReportBoundaryTest extends TestCase
                     'posting_date' => '2026-12-11',
                 ]];
             }
+            if (str_contains($sql, 'from "journal_entry_lines" as "rf"')) {
+                return [(object) ['invoice_key' => self::INV_1, 'refunded' => '100.00']];
+            }
             if (str_contains($sql, 'from "journal_entry_lines" as "cn"')) {
-                return [(object) ['invoice_key' => self::INV_1, 'credited' => '125.00']];
+                return [(object) ['invoice_key' => self::INV_1, 'credited' => '900.00']];
             }
             if (str_contains($sql, 'from "journal_entries"')) {
                 return $mode === 'sales' ? [(object) ['reverses_entry_id' => 202]] : [];

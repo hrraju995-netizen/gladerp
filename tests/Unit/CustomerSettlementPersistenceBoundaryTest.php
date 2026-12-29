@@ -10,6 +10,7 @@ use App\FinancialPostingAuthorization;
 use App\Http\CustomerSettlementController;
 use App\Models\User;
 use App\OrderApprovalState;
+use App\PostedJournalEntry;
 use App\SalesInvoiceDocument;
 use App\SupplierBillPayableStatus;
 use App\SupplierSettlementService;
@@ -18,6 +19,7 @@ use App\VerifiedMfaSession;
 use DomainException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\Access\Response;
+use Illuminate\Config\Repository;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Database\Connection;
@@ -47,6 +49,37 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
     private const RECEIPT = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
     private const ENTRY = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function test_refund_is_limited_to_unspent_note_and_excess_after_receipts_and_prior_refunds(): void
+    {
+        $container = new Container;
+        $container->instance('config', new Repository(['business' => require dirname(__DIR__, 2).'/config/business.php']));
+        Container::setInstance($container);
+        $today = now('Asia/Dhaka')->format('Y-m-d');
+        foreach (['bank', 'cash', 'replay', 'conflict', 'excess', 'wrong_note', 'depleted', 'locked', 'failed', 'no_payment', 'wrong_account'] as $case) {
+            [$service, $request, $trace] = $this->settlementFixture('refund_'.$case);
+            $amount = $case === 'excess' ? '100.01' : '100.00';
+            try {
+                $result = $service->refundCreditNote($request, self::INVOICE, self::DELIVERY, self::ENTRY,
+                    $case === 'cash' ? 'cash' : 'bank', $amount, $today);
+                $this->assertContains($case, ['bank', 'cash', 'replay']);
+                $this->assertSame($case === 'replay', $result['replayed']);
+                $this->assertSame('100.00', $result['amount_bdt']);
+                $this->assertCount($case === 'replay' ? 0 : 2, $trace->writes);
+                if ($case !== 'replay') {
+                    $this->assertSame([104, '100.00', 7, self::INVOICE, 'debit', $case === 'cash' ? 101 : 102, '100.00', 'credit'], $trace->refund);
+                }
+            } catch (RuntimeException $error) {
+                $this->assertNotContains($case, ['bank', 'cash', 'replay'], $case);
+                $this->assertStringContainsString('not confirmed', $error->getMessage());
+                $this->assertCount($case === 'failed' ? 2 : 0, $trace->writes);
+            }
+            $this->assertSame([], $trace->unexpected);
+            $this->assertSame(['sales.refunds.post', 'sales.refunds.post'], $trace->abilities);
+        }
+    }
 
     public function test_invoice_draft_creation_revision_review_and_receivable_determination(): void
     {
@@ -275,14 +308,14 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
 
     public function test_linked_reversal_and_read_only_customer_reports_reconcile_posted_ar(): void
     {
-        foreach (['receipt_reverse_fresh', 'receipt_reverse_replay', 'invoice_reverse_blocked_by_receipt'] as $mode) {
+        foreach (['receipt_reverse_fresh', 'receipt_reverse_replay', 'receipt_reverse_after_refund', 'invoice_reverse_blocked_by_receipt'] as $mode) {
             [$settlementService, $request, $trace] = $this->reverseFixture($mode);
             $entryId = $mode === 'invoice_reverse_blocked_by_receipt' ? 301 : 302;
             $result = null;
             try {
                 $result = $settlementService->reversePostedJournalEntry($request, $entryId, self::ENTRY, '2026-12-12', 'Correct receipt posting.');
             } catch (RuntimeException $error) {
-                $this->assertSame('invoice_reverse_blocked_by_receipt', $mode);
+                $this->assertContains($mode, ['invoice_reverse_blocked_by_receipt', 'receipt_reverse_after_refund']);
                 $this->assertStringContainsString('not confirmed', $error->getMessage());
             }
 
@@ -340,6 +373,7 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
             ['storeReceiptDraft', 'sales.receipts.create', ['invalid-invoice']],
             ['updateReceiptDraft', 'sales.receipts.edit', ['invalid-receipt']],
             ['reviewReceiptDraft', 'sales.receipts.approve', ['invalid-receipt', 'approve']],
+            ['refundCreditNote', 'sales.refunds.post', ['invalid-invoice', 'invalid-note']],
             ['postReceipt', 'sales.receipts.post', ['invalid-receipt']],
         ] as [$method, $ability, $arguments]) {
             $gate = $this->createMock(Gate::class);
@@ -414,7 +448,7 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
         $connection->expects($this->never())->method('getPdo');
         $connection->expects($this->never())->method('getReadPdo');
         $connection->method('getDriverName')->willReturn('pgsql');
-        $connection->method('transactionLevel')->willReturn(0);
+        $connection->method('transactionLevel')->willReturn(0, 1);
         $connection->expects($this->once())->method('transaction')->with($this->isCallable(), 1)
             ->willReturnCallback(static fn (callable $operation): mixed => $operation());
         $connection->expects($this->once())->method('selectOne')->with('SHOW transaction_isolation', [], false)
@@ -440,6 +474,10 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
                 return [(object) $this->account()];
             }
             if (str_contains($sql, 'from "fiscal_period_locks"')) {
+                if ($mode === 'refund_locked') {
+                    return [(object) ['start_date' => $bindings[0], 'end_date' => $bindings[0]]];
+                }
+
                 return $mode === 'invoice_post_locked_period'
                     ? [(object) ['start_date' => '2026-12-01', 'end_date' => '2026-12-31']]
                     : [];
@@ -572,6 +610,9 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
                     : [];
             }
             if (str_contains($sql, 'from "ledger_accounts"')) {
+                if (str_starts_with($mode, 'refund_')) {
+                    return [(object) ['id' => $bindings[0] === '1110' ? 101 : 102, 'classification' => $mode === 'refund_wrong_account' ? 'income' : 'assets']];
+                }
                 if (str_starts_with($mode, 'report_') && count($bindings) > 1) {
                     return [
                         (object) ['id' => 102, 'code' => 'SYN-BANK', 'name' => 'Bank', 'classification' => 'assets'],
@@ -597,6 +638,14 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
                 ]];
             }
             if (str_contains($sql, 'from "journal_entries"')) {
+                if (str_contains($sql, '"entry_key" = ?') && in_array($mode, ['refund_replay', 'refund_conflict'], true)) {
+                    $journal = PostedJournalEntry::posting(1, self::ENTRY, 'customer_credit_refund', self::DELIVERY.':'.self::ENTRY, now('Asia/Dhaka')->format('Y-m-d'), 9, [
+                        ['account_id' => 104, 'side' => 'debit', 'amount_bdt' => '100.00', 'customer_id' => 7, 'invoice_key' => self::INVOICE],
+                        ['account_id' => 102, 'side' => 'credit', 'amount_bdt' => '100.00'],
+                    ]);
+
+                    return [(object) ['id' => 303, 'posted_by' => 9, 'request_hash' => $mode === 'refund_conflict' ? 'wrong' : $journal->fingerprint()]];
+                }
                 if (str_contains($sql, '"reverses_entry_id" = ?')) {
                     if ($mode === 'invoice_post_replay_reversed' && (int) $bindings[0] === 301) {
                         return [(object) ['id' => 305]];
@@ -627,6 +676,21 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
                 }
 
                 return [];
+            }
+            if (str_contains($sql, 'from "journal_entry_lines" as "rf"')) {
+                return [];
+            }
+            if (str_contains($sql, 'from "journal_entry_lines" as "ar"')) {
+                $base = ['account_id' => 104, 'posting_date' => now('Asia/Dhaka')->format('Y-m-d')];
+
+                return [
+                    (object) ($base + ['id' => 301, 'source_type' => 'sales_invoice', 'source_id' => self::INVOICE, 'side' => 'debit', 'amount_bdt' => '1000.00']),
+                    (object) ($base + ['source_type' => 'customer_receipt', 'side' => 'credit', 'amount_bdt' => $mode === 'refund_no_payment' ? '0.00' : '750.00']),
+                    (object) ($base + ['source_type' => 'customer_credit_note', 'entry_key' => $mode === 'refund_wrong_note' ? self::ORDER : self::DELIVERY,
+                        'side' => 'credit', 'amount_bdt' => $mode === 'refund_depleted' ? '50.00' : '400.00']),
+                    ...($mode === 'refund_depleted' ? [(object) ($base + ['source_type' => 'customer_credit_note', 'entry_key' => self::ORDER, 'side' => 'credit', 'amount_bdt' => '350.00'])] : []),
+                    (object) ($base + ['source_type' => 'customer_credit_refund', 'source_id' => self::DELIVERY.':'.self::RECEIPT, 'side' => 'debit', 'amount_bdt' => '50.00']),
+                ];
             }
             if (str_contains($sql, 'from "journal_entry_lines" as "cn"')) {
                 return $mode === 'receipt_create_credit' ? [(object) ['invoice_key' => self::INVOICE, 'credited' => '125.00']] : [];
@@ -667,8 +731,13 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
 
             return 1;
         });
-        $connection->method('insert')->willReturnCallback(static function (string $sql) use ($trace): bool {
+        $connection->method('insert')->willReturnCallback(static function (string $sql, array $bindings) use ($trace, $mode): bool {
             $trace->writes[] = $sql;
+            if (str_starts_with($mode, 'refund_')) {
+                $trace->refund = [$bindings[0], $bindings[1], $bindings[3], $bindings[4], $bindings[7], $bindings[9], $bindings[10], $bindings[16]];
+
+                return $mode !== 'refund_failed';
+            }
 
             return true;
         });
@@ -758,8 +827,8 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
                     'posted_by' => 9,
                 ]];
             }
-            if (str_contains($sql, 'from "journal_entry_lines" as "cn"')) {
-                return $mode === 'receipt_create_credit' ? [(object) ['invoice_key' => self::INVOICE, 'credited' => '125.00']] : [];
+            if (str_contains($sql, 'from "journal_entry_lines" as "rf"')) {
+                return $mode === 'receipt_reverse_after_refund' ? [(object) ['invoice_key' => self::INVOICE, 'refunded' => '50.00']] : [];
             }
             if (str_contains($sql, 'from "journal_entry_lines"')) {
                 return [

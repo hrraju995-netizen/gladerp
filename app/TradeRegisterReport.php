@@ -213,6 +213,7 @@ final class TradeRegisterReport
                 'journal_entry_id' => $journalEntryId,
                 'posting_date' => $postingDate,
                 'posted_amount' => $amount,
+                'refunded' => BigDecimal::of($docKeyField === 'invoice_key' ? ($row['refunded_bdt'] ?? '0.00') : '0.00')->toScale(2),
                 'credited' => BigDecimal::of($docKeyField === 'invoice_key' ? ($row['credited_bdt'] ?? '0.00') : '0.00')->toScale(2),
             ];
         }
@@ -262,7 +263,7 @@ final class TradeRegisterReport
         foreach ($docsByKey as $docKey => $doc) {
             $isReversed = isset($reversedSet[$doc['journal_entry_id']]);
             $settled = $settledByDoc[$docKey] ?? $zero;
-            if ($isReversed && (! $settled->isZero() || ! $doc['credited']->isZero())) {
+            if ($isReversed && (! $settled->isZero() || ! $doc['credited']->isZero() || ! $doc['refunded']->isZero())) {
                 throw new DomainException('Reversed trade document cannot retain non-reversed settlements.');
             }
 
@@ -280,7 +281,11 @@ final class TradeRegisterReport
                     throw new DomainException('Credit notes exceed the invoiced amount.');
                 }
                 $effectiveAmount = $doc['posted_amount']->minus($doc['credited']);
-                $settledAmount = $settled;
+                if ($doc['refunded']->isNegative() || $doc['refunded']->compareTo($doc['credited']) > 0
+                    || $doc['refunded']->compareTo($settled) > 0) {
+                    throw new DomainException('Invalid refund on sales invoice.');
+                }
+                $settledAmount = $settled->minus($doc['refunded']);
                 $outstanding = $effectiveAmount->minus($settledAmount)->toScale(2);
                 $status = $outstanding->isNegative() ? 'customer_credit' : ($outstanding->isZero()
                     ? $fullySettledStatus
@@ -321,7 +326,7 @@ final class TradeRegisterReport
                 'journal_entry_id' => $doc['journal_entry_id'],
                 'posting_date' => $doc['posting_date'],
                 'posted_amount_bdt' => (string) $doc['posted_amount'],
-                ...($docKeyField === 'invoice_key' ? ['credited_bdt' => (string) $doc['credited']] : []),
+                ...($docKeyField === 'invoice_key' ? ['credited_bdt' => (string) $doc['credited'], 'refunded_bdt' => (string) $doc['refunded']] : []),
                 'effective_amount_bdt' => (string) $effectiveAmount,
                 'settled_bdt' => (string) $settledAmount,
                 'outstanding_bdt' => (string) $outstanding,

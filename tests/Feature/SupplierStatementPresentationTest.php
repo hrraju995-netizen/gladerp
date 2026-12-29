@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\FiscalPeriod;
+use Illuminate\Support\Facades\Gate;
 use Tests\TestCase;
 
 /** Controlled Blade rendering and inactive-route checks only; no database or HTTP server. */
@@ -37,6 +38,7 @@ class SupplierStatementPresentationTest extends TestCase
             'sales.customer-receipts.update',
             'sales.customer-receipts.review',
             'sales.customer-receipts.post',
+            'sales.credit-notes.refund',
         ] as $routeName) {
             $this->assertNull($routes->getByName($routeName));
         }
@@ -328,6 +330,28 @@ class SupplierStatementPresentationTest extends TestCase
         $this->assertStringContainsString('FY2026-2027', $receivableAgingHtml);
         $this->assertStringContainsString('Customer #7', $receivableAgingHtml);
         $this->assertStringContainsString('750.00', $receivableAgingHtml);
+    }
+
+    public function test_refund_form_requires_permission_and_shows_the_invoice_limit(): void
+    {
+        $this->withoutVite();
+        require base_path('routes/customer-settlements.php');
+        app('router')->getRoutes()->refreshNameLookups();
+        $invoice = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        $note = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+        $data = [
+            'customer' => (object) ['id' => 7, 'code' => 'CUS-001', 'name' => 'Retailer'],
+            'total_invoiced_bdt' => '1000.00', 'total_settled_bdt' => '750.00', 'total_credited_bdt' => '400.00',
+            'total_refunded_bdt' => '50.00', 'closing_receivable_bdt' => '-100.00', 'invoices' => [], 'lines' => [],
+            'refund_options' => [['invoice_key' => $invoice, 'credit_note_key' => $note, 'available_bdt' => '100.00']],
+        ];
+        $this->assertStringNotContainsString('Record refund', view('preview.customer-statement', $data)->render());
+        Gate::define('sales.refunds.post', static fn (?object $user = null): bool => true);
+        $html = view('preview.customer-statement', $data)->render();
+        $this->assertStringContainsString(route('sales.credit-notes.refund', [$invoice, $note]), $html);
+        $this->assertStringContainsString('max="100.00"', $html);
+        $this->assertStringContainsString('name="refund_key"', $html);
+        $this->assertStringContainsString('name="_token"', $html);
     }
 
     public function test_drilldown_links_connect_statements_to_accounts_and_suppliers_when_routes_are_loaded(): void

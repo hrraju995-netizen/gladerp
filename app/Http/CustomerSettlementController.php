@@ -13,6 +13,7 @@ use App\TradeOrderInput;
 use Closure;
 use DomainException;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Gate;
@@ -309,6 +310,37 @@ final class CustomerSettlementController
 
             return new JsonResponse(['data' => $this->presentReceipt($document)], 200, ['Cache-Control' => 'no-store']);
         });
+    }
+
+    public function refundCreditNote(Request $request, string $invoice, string $note): JsonResponse|RedirectResponse
+    {
+        Gate::authorize('sales.refunds.post');
+        $data = Validator::make(['invoice' => $invoice, 'note' => $note, 'payload' => $request->except('_token')], [
+            'invoice' => TradeOrderInput::keyRules(),
+            'note' => TradeOrderInput::keyRules(),
+            'payload' => ['required', 'array:refund_key,method,amount_bdt,posting_date'],
+            'payload.refund_key' => TradeOrderInput::keyRules(),
+            'payload.method' => ['required', 'string', 'in:cash,bank'],
+            'payload.amount_bdt' => ['required', 'string', 'regex:'.SupplierPaymentDocument::AMOUNT_PATTERN],
+            'payload.posting_date' => ['required', 'string', 'date_format:Y-m-d'],
+        ])->validate()['payload'];
+
+        $response = $this->respond(function (CustomerSettlementService $service) use ($request, $invoice, $note, $data): JsonResponse {
+            $result = $service->refundCreditNote($request, $invoice, $note, $data['refund_key'], $data['method'], $data['amount_bdt'], $data['posting_date']);
+
+            return new JsonResponse(['data' => $result], $result['replayed'] ? 200 : 201, ['Cache-Control' => 'no-store']);
+        });
+        if ($request->expectsJson()) {
+            return $response;
+        }
+        if (! $response->isSuccessful()) {
+            return back()->withErrors(['refund' => 'Refund not confirmed. Check the balance and journal before retrying.'])
+                ->with('refund_retry', ['invoice' => $invoice, 'note' => $note, 'key' => $data['refund_key']]);
+        }
+        $result = $response->getData(true)['data'];
+
+        return redirect()->route('accounting.customers.statement', ['customer' => $result['customer_id']])
+            ->with('refund_status', 'Refund recorded for '.$result['amount_bdt'].' BDT. Journal #'.$result['journal_entry_id']);
     }
 
     public function postReceipt(Request $request, string $receipt): JsonResponse

@@ -25,12 +25,45 @@
     <div class="catalog-header-actions">
         <div>
             <h2 style="margin:0 0 6px;">Customer Statement · {{ $customer->code }} — {{ $customer->name }}</h2>
-            <p style="margin:0;">Total posted invoices: <strong>{{ $total_invoiced_bdt }} BDT</strong> · Credit notes <strong>{{ $total_credited_bdt ?? '0.00' }} BDT</strong> · Total settled: <strong>{{ $total_settled_bdt }} BDT</strong> · Closing receivable: <strong>{{ $closing_receivable_bdt }} BDT</strong></p>
+            <p style="margin:0;">Total posted invoices: <strong>{{ $total_invoiced_bdt }} BDT</strong> · Credit notes <strong>{{ $total_credited_bdt ?? '0.00' }} BDT</strong> · Refunds <strong>{{ $total_refunded_bdt ?? '0.00' }} BDT</strong> · Total settled: <strong>{{ $total_settled_bdt }} BDT</strong> · Closing receivable: <strong>{{ $closing_receivable_bdt }} BDT</strong></p>
         </div>
         @if(\Illuminate\Support\Facades\Route::has('catalog.customers.workspace'))
             <a class="btn-secondary-link" href="{{ route('catalog.customers.workspace') }}">← Customers Directory</a>
         @endif
     </div>
+
+    @if(session('refund_status'))
+        <p role="status">{{ session('refund_status') }}</p>
+    @endif
+    @if(!empty($refund_options) && \Illuminate\Support\Facades\Route::has('sales.credit-notes.refund'))
+        @can('sales.refunds.post')
+            <section class="import-step-card">
+                <h3>Record a customer refund</h3>
+                <p>Record money already paid from cash or bank. This does not transfer funds. Refund limits on the same invoice share its available credit.</p>
+                @if(isset($errors) && $errors->any())
+                    <p role="alert">{{ $errors->first() }}</p>
+                @endif
+                @foreach($refund_options as $option)
+                    <form method="post" action="{{ route('sales.credit-notes.refund', ['invoice' => $option['invoice_key'], 'note' => $option['credit_note_key']]) }}">
+                        @csrf
+                        @php
+                            $retry = session('refund_retry');
+                            $refundKey = $retry && $retry['invoice'] === $option['invoice_key'] && $retry['note'] === $option['credit_note_key']
+                                ? $retry['key'] : \Illuminate\Support\Str::uuid();
+                        @endphp
+                        <input type="hidden" name="refund_key" value="{{ $refundKey }}">
+                        <input type="hidden" name="posting_date" value="{{ now('Asia/Dhaka')->format('Y-m-d') }}">
+                        <p>Credit note <code>{{ $option['credit_note_key'] }}</code> · Invoice <code>{{ $option['invoice_key'] }}</code></p>
+                        <label>Paid from <select name="method" required><option value="">Select account</option><option value="cash">Cash</option><option value="bank">Bank</option></select></label>
+                        <label>Refund (up to {{ $option['available_bdt'] }} BDT)
+                            <input name="amount_bdt" type="number" step="0.01" min="0.01" max="{{ $option['available_bdt'] }}" required>
+                        </label>
+                        <button type="submit">Record refund</button>
+                    </form>
+                @endforeach
+            </section>
+        @endcan
+    @endif
 
     @if($hasErpProfile)
         <div class="import-step-card customer-statement-profile" role="region" aria-label="Customer ERP profile details">
@@ -100,6 +133,7 @@
                     <th scope="col">Sales Invoice</th>
                     <th scope="col">Posted receivable (BDT)</th>
                     <th scope="col">Credit notes (BDT)</th>
+                    <th scope="col">Refunded (BDT)</th>
                     <th scope="col">Settled (BDT)</th>
                     <th scope="col">Invoice outstanding (BDT)</th>
                 </tr>
@@ -110,11 +144,12 @@
                         <th scope="row"><code>{{ $invoiceKey }}</code></th>
                         <td>{{ $invoiceSummary['invoiced_bdt'] }}</td>
                         <td>{{ $invoiceSummary['credited_bdt'] ?? '0.00' }}</td>
+                        <td>{{ $invoiceSummary['refunded_bdt'] ?? '0.00' }}</td>
                         <td>{{ $invoiceSummary['settled_bdt'] }}</td>
                         <td>{{ $invoiceSummary['outstanding_bdt'] }}</td>
                     </tr>
                 @empty
-                    <tr><td colspan="5">No posted sales invoices or receipts recorded for this customer.</td></tr>
+                    <tr><td colspan="6">No posted sales invoices or receipts recorded for this customer.</td></tr>
                 @endforelse
             </tbody>
         </table>
@@ -142,7 +177,7 @@
                         <th scope="row">#{{ $line['entry_id'] }} · <code>{{ $line['entry_key'] }}</code></th>
                         <td>{{ \Illuminate\Support\Carbon::parse($line['posting_date'])->format('d-m-Y') }}</td>
                         <td>
-                            {{ $line['source_type'] === 'customer_credit_note' ? 'Customer Credit Note' : ucfirst($line['kind']) }}
+                            {{ $line['source_type'] === 'customer_credit_note' ? 'Customer Credit Note' : ($line['source_type'] === 'customer_credit_refund' ? 'Customer Refund' : ucfirst($line['kind'])) }}
                             @if($line['reverses_entry_id'] !== null)
                                 (reverses #{{ $line['reverses_entry_id'] }})
                             @endif
