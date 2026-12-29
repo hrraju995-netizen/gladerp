@@ -240,6 +240,10 @@ final class TradeReturnController
                     'order_kind' => $kind->value,
                     'replayed' => $plan->replayed,
                     'remaining_returnable_by_line' => $plan->remainingReturnableByLine,
+                    ...($kind === TradeOrderKind::Sales ? [
+                        'cogs_reversed_bdt' => $plan->cogsReversedBdt,
+                        'cogs_journal_entry_id' => $plan->journalEntryId === null ? null : (string) $plan->journalEntryId,
+                    ] : []),
                 ],
             ], $plan->replayed ? 200 : 201, ['Cache-Control' => 'no-store']);
         });

@@ -65,7 +65,7 @@ final class StockValuationEngine
          */
         $inTransit = [];
 
-        /** @var array<int, array{qty: StockQuantity, value: BigDecimal, unit_cost: string}> $valuedDeliveryIssues */
+        /** @var array<int, array{qty: StockQuantity, value: BigDecimal, unit_cost: string, returned: StockQuantity, reversed: BigDecimal}> $valuedDeliveryIssues */
         $valuedDeliveryIssues = [];
 
         /** @var list<int> $uncostedEntryIds */
@@ -122,6 +122,18 @@ final class StockValuationEngine
                     $movementCost = BigDecimal::of($qty->decimal())
                         ->multipliedBy($unitCost)
                         ->toScale(2, RoundingMode::HalfUp);
+                    $issueId = $salesReturnIssueEntryLinks[$id] ?? null;
+                    if ($entry['source_type'] === 'sales_return' && isset($valuedDeliveryIssues[$issueId])) {
+                        $issue = $valuedDeliveryIssues[$issueId];
+                        $returned = $issue['returned']->plus($qty);
+                        $issue['qty']->minus($returned);
+                        // Round the cumulative entitlement so the last return clears every paisa.
+                        $cumulative = $issue['value']->multipliedBy($returned->decimal())
+                            ->dividedBy($issue['qty']->decimal(), 2, RoundingMode::HalfUp);
+                        $movementCost = $cumulative->minus($issue['reversed']);
+                        $valuedDeliveryIssues[$issueId]['returned'] = $returned;
+                        $valuedDeliveryIssues[$issueId]['reversed'] = $cumulative;
+                    }
                     $effectiveUnitCost = $unitCost;
 
                     $bucket['qty'] = $bucket['qty']->plus($qty);
@@ -209,6 +221,8 @@ final class StockValuationEngine
                         ];
                     } elseif ($entry['source_type'] === 'delivery') {
                         $valuedDeliveryIssues[$id] = [
+                            'returned' => $zeroQty,
+                            'reversed' => $zeroMoney,
                             'qty' => $qty,
                             'value' => $movementCost,
                             'unit_cost' => $effectiveUnitCost,
@@ -346,7 +360,7 @@ final class StockValuationEngine
      * }  $entry
      * @param  array<int, string>  $inboundUnitCostsByEntryId
      * @param  array<int, int>  $salesReturnIssueEntryLinks
-     * @param  array<int, array{qty: StockQuantity, value: BigDecimal, unit_cost: string}>  $valuedDeliveryIssues
+     * @param  array<int, array{qty: StockQuantity, value: BigDecimal, unit_cost: string, returned: StockQuantity, reversed: BigDecimal}>  $valuedDeliveryIssues
      */
     private static function resolveInboundUnitCost(
         array $entry,

@@ -21,7 +21,14 @@ final readonly class TradeReturnPostingPlan
         public array $entries,
         public array $remainingReturnableByLine,
         public bool $replayed,
+        public ?int $journalEntryId = null,
+        public ?string $cogsReversedBdt = null,
     ) {}
+
+    public function withJournal(int $entryId, string $amount): self
+    {
+        return new self($this->entries, $this->remainingReturnableByLine, $this->replayed, $entryId, $amount);
+    }
 
     public static function movementKindFor(TradeOrderKind $orderKind): StockMovementKind
     {

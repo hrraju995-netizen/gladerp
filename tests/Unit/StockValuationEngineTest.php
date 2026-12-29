@@ -11,6 +11,29 @@ use PHPUnit\Framework\TestCase;
 
 class StockValuationEngineTest extends TestCase
 {
+    public function test_partial_returns_clear_the_original_issue_value_without_rounding_drift(): void
+    {
+        $products = [10 => ['code' => 'A', 'name' => 'A', 'unit' => 'kg']];
+        $entries = [];
+        foreach (['opening_stock', 'delivery', 'sales_return', 'sales_return', 'sales_return'] as $index => $source) {
+            $entries[] = [
+                'id' => $index + 1, 'source_type' => $source, 'source_id' => 'S-'.$index, 'source_line' => 'L1',
+                'kind' => match ($index) {
+                    0 => 'opening',
+                    1 => 'issue',
+                    default => 'receipt',
+                },
+                'product_id' => 10, 'warehouse_id' => 1, 'quantity' => $index < 2 ? '3.000000' : '1.000000',
+                'recorded_at' => '2026-12-01',
+            ];
+        }
+        foreach (InventoryCostingMethod::cases() as $method) {
+            $report = StockValuationEngine::evaluate($products, $entries, [1 => '0.333333'], $method, 1, [3 => 2, 4 => 2, 5 => 2]);
+            $this->assertSame(['1.00', '1.00', '0.33', '0.34', '0.33'], array_column($report['valued_movements'], 'movement_value_bdt'));
+            $this->assertSame('1.00', $report['sales_return_cost_reversal_bdt']);
+        }
+    }
+
     public function test_weighted_average_conserves_transfer_values_handles_returns_and_clears_pool_on_depletion(): void
     {
         $products = [

@@ -14,9 +14,8 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Unrouted Purchase Return & Sales Return service: draft/review/stock-ledger posting
- * and per-fulfilment return reconciliation report. Stock posting remains disabled until
- * an approved StockPostingAuthorization implementation is bound.
+ * Returns post stock under the fulfilment lock. Sales returns restore inventory
+ * and reverse the corresponding delivery cost in the same transaction.
  */
 final class TradeReturnService
 {
@@ -463,7 +462,10 @@ final class TradeReturnService
                         );
                     }
 
-                    return $plan;
+                    return $kind === TradeOrderKind::Sales
+                        ? (new SalesDeliveryCogs($this->connection, new StockValuationService($this->connection, $this->gate)))
+                            ->replayReturn($plan, $returnKey, $actor)
+                        : $plan;
                 }
 
                 if ($audit !== null) {
@@ -524,7 +526,10 @@ final class TradeReturnService
                     throw new RuntimeException('Trade return posting audit failed.');
                 }
 
-                return $plan;
+                return $kind === TradeOrderKind::Sales
+                    ? (new SalesDeliveryCogs($this->connection, new StockValuationService($this->connection, $this->gate)))
+                        ->postReturn($plan, $return, $fulfilledLines, $actor, $now)
+                    : $plan;
             },
             true,
         );

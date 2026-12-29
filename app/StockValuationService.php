@@ -258,6 +258,58 @@ final class StockValuationService
     }
 
     /**
+     * @param  list<array{order_line_key: string, product_id: int, quantity: string}>  $fulfilledLines
+     * @return array<string, string> Amount per return linked to the delivery.
+     */
+    public function returnCosts(TradeReturnDocument $return, array $fulfilledLines, InventoryCostingMethod $method, string $original): array
+    {
+        if ($this->connection->transactionLevel() < 1 || $return->orderKind !== TradeOrderKind::Sales) {
+            throw new DomainException('Sales return costs require the posting transaction.');
+        }
+        $keys = $this->connection->table('trade_return_postings')->useWritePdo()
+            ->where('fulfilment_key', $return->fulfilmentKey)->where('order_kind', 'sales')
+            ->get(['return_key'])->pluck('return_key')->all();
+        $costs = array_fill_keys($keys, BigDecimal::of('0.00'));
+        $issues = array_column($fulfilledLines, null, 'order_line_key');
+        $receipts = array_column($return->lines, null, 'order_line_key');
+        $products = array_unique(array_column($fulfilledLines, 'product_id'));
+        $valuation = $this->valueStock($return->warehouseId, $method, null, false, array_values($products));
+        $delivered = BigDecimal::of('0.00');
+        $reversed = BigDecimal::of('0.00');
+        foreach ($valuation['valued_movements'] as $movement) {
+            $key = $movement['source_id'];
+            $line = $movement['source_line'];
+            $value = $movement['movement_value_bdt'];
+            if ($movement['source_type'] === 'delivery' && $key === $return->fulfilmentKey) {
+                if ($value === null || $movement['kind'] !== 'issue' || ! isset($issues[$line])
+                    || $issues[$line]['product_id'] !== $movement['product_id'] || $issues[$line]['quantity'] !== $movement['quantity']) {
+                    throw new DomainException('Original delivery issue mismatch.');
+                }
+                unset($issues[$line]);
+                $delivered = $delivered->plus($value);
+            } elseif ($movement['source_type'] === 'sales_return' && isset($costs[$key])) {
+                if ($value === null || $movement['kind'] !== 'receipt') {
+                    throw new DomainException('Missing return cost.');
+                }
+                if ($key === $return->returnKey) {
+                    if (! isset($receipts[$line]) || $receipts[$line]['product_id'] !== $movement['product_id']
+                        || $receipts[$line]['quantity'] !== $movement['quantity']) {
+                        throw new DomainException('Return receipt mismatch.');
+                    }
+                    unset($receipts[$line]);
+                }
+                $costs[$key] = $costs[$key]->plus($value);
+                $reversed = $reversed->plus($value);
+            }
+        }
+        if ($issues !== [] || $receipts !== [] || $delivered->compareTo($original) !== 0 || $reversed->compareTo($delivered) > 0) {
+            throw new DomainException('Return valuation does not reconcile with the posted delivery.');
+        }
+
+        return array_map(static fn (BigDecimal $amount): string => SupplierPaymentDocument::normalizeAmount((string) $amount), $costs);
+    }
+
+    /**
      * @param  list<int>  $productFilter
      * @return array<string, mixed>
      */
