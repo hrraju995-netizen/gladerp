@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Unit;
 
+use App\CustomerCreditNote;
 use App\Http\TradeReturnController;
 use App\Models\User;
 use App\OrderApprovalState;
@@ -14,6 +15,7 @@ use App\TradeOrderKind;
 use App\TradeReturnDocument;
 use App\TradeReturnService;
 use App\VerifiedMfaSession;
+use Brick\Math\BigDecimal;
 use DomainException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\Access\Response;
@@ -42,9 +44,35 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
 
     private const FULFILMENT = '33333333-3333-4333-8333-333333333333';
 
+    private const SECOND_INVOICE = '77777777-7777-4777-8777-777777777777';
+
+    private const INVOICE = '66666666-6666-4666-8666-666666666666';
+
     private const PRIOR_RETURN = '55555555-5555-4555-8555-555555555555';
 
     private const RETURN_KEY = '44444444-4444-4444-8444-444444444444';
+
+    public function test_itemized_credit_reverses_vat_and_discount_and_clears_rounding_on_final_return(): void
+    {
+        $invoice = (object) ['invoice_key' => self::INVOICE, 'customer_id' => 5, 'receivable_account_id' => 113,
+            'credit_account_id' => 410, 'receivable_bdt' => '105.00'];
+        $lines = [
+            (object) ['account_id' => 113, 'side' => 'debit', 'amount_bdt' => '105.00', 'customer_id' => 5, 'invoice_key' => self::INVOICE],
+            (object) ['account_id' => 515, 'side' => 'debit', 'amount_bdt' => '5.00'],
+            (object) ['account_id' => 410, 'side' => 'credit', 'amount_bdt' => '100.00'],
+            (object) ['account_id' => 231, 'side' => 'credit', 'amount_bdt' => '10.00'],
+        ];
+        $totals = [];
+        foreach ([0, 1, 2] as $step) {
+            $part = CustomerCreditNote::allocate($invoice, $lines, BigDecimal::of($step), BigDecimal::of($step + 1), BigDecimal::of(3));
+            $this->assertSame(['credit', 'credit', 'debit', 'debit'], array_column($part, 'side'));
+            foreach ($part as $line) {
+                $id = $line['account_id'];
+                $totals[$id] = ($totals[$id] ?? BigDecimal::zero())->plus($line['amount_bdt']);
+            }
+        }
+        $this->assertSame([113 => '105.00', 515 => '5.00', 231 => '10.00', 410 => '100.00'], array_map('strval', $totals));
+    }
 
     public function test_purchase_and_sales_return_posting_remain_disabled_without_policy(): void
     {
@@ -114,13 +142,13 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
         $container = new Container;
         $container->instance('config', new Repository(['business' => require dirname(__DIR__, 2).'/config/business.php']));
         Container::setInstance($container);
-        foreach (['sales_fresh', 'sales_final', 'sales_replay', 'sales_over_return', 'missing', 'reversed', 'locked', 'backdated', 'prior_mismatch', 'changed_cost', 'write_failure'] as $mode) {
+        foreach (['sales_fresh', 'sales_final', 'split', 'unbilled', 'sales_replay', 'sales_over_return', 'missing', 'reversed', 'locked', 'backdated', 'prior_mismatch', 'changed_cost', 'write_failure', 'credit_failure', 'short_invoice'] as $mode) {
             [$service, $request, $trace] = $this->returnFixture($doc, $mode);
             $plan = null;
             try {
                 $plan = $service->postTradeReturn($request, TradeOrderKind::Sales, self::RETURN_KEY, 3);
             } catch (RuntimeException $error) {
-                $this->assertContains($mode, ['sales_over_return', 'missing', 'reversed', 'locked', 'backdated', 'prior_mismatch', 'changed_cost', 'write_failure']);
+                $this->assertContains($mode, ['sales_over_return', 'missing', 'reversed', 'locked', 'backdated', 'prior_mismatch', 'changed_cost', 'write_failure', 'credit_failure', 'short_invoice']);
                 $this->assertStringContainsString('not confirmed', $error->getMessage());
             }
 
@@ -131,11 +159,23 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
                 $this->assertFalse($plan->replayed);
                 $this->assertSame([self::LINE_1 => $mode === 'sales_final' ? '0.000000' : '7.500000'], $plan->remainingReturnableByLine);
                 $this->assertSame($mode === 'sales_final' ? ['12.500000', '15.000000'] : ['5.000000', '7.500000'], $trace->beforeAfter);
-                $this->assertCount(4, $trace->writes);
+                $this->assertCount(6, $trace->writes);
+                $this->assertSame('375.00', $plan->creditNote['amount_bdt']);
+                $this->assertSame([self::INVOICE => '375.00'], $plan->creditNote['invoices']);
+                $this->assertSame([113, '375.00', 5, self::INVOICE, 'credit', 410, '375.00', 'debit'], $trace->credit);
                 $this->assertSame(81, $plan->journalEntryId);
                 $this->assertSame('250.00', $plan->cogsReversedBdt);
                 $this->assertSame([12, '250.00', 'debit', 51, '250.00', 'credit'], $trace->journal);
+            } elseif ($mode === 'split') {
+                $this->assertSame('375.00', $plan->creditNote['amount_bdt']);
+                $this->assertSame([self::INVOICE => '150.00', self::SECOND_INVOICE => '225.00'], $plan->creditNote['invoices']);
+                $this->assertSame([self::INVOICE, '150.00', self::SECOND_INVOICE, '225.00'], $trace->allocations);
+            } elseif ($mode === 'unbilled') {
+                $this->assertNull($plan->creditNote);
+                $this->assertCount(4, $trace->writes);
             } elseif ($mode === 'sales_replay') {
+                $this->assertSame('375.00', $plan->creditNote['amount_bdt']);
+                $this->assertSame('91', $plan->creditNote['journal_entry_id']);
                 $this->assertSame(81, $plan->journalEntryId);
                 $this->assertSame('250.00', $plan->cogsReversedBdt);
                 $this->assertNotNull($plan);
@@ -147,7 +187,8 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
                 $this->assertNull($plan);
                 $this->assertCount(match ($mode) {
                     'sales_over_return' => 0,
-                    'write_failure' => 4,
+                    'credit_failure' => 6,
+                    'write_failure', 'short_invoice' => 4,
                     default => 2,
                 }, $trace->writes);
             }
@@ -296,7 +337,7 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
         $connection->expects($this->never())->method('getPdo');
         $connection->expects($this->never())->method('getReadPdo');
         $connection->method('getDriverName')->willReturn('pgsql');
-        $connection->method('transactionLevel')->willReturn(0, 1);
+        $connection->method('transactionLevel')->willReturn(0, 1, 1, 1, 1);
         $connection->expects($this->once())->method('transaction')->with($this->isCallable(), 1)
             ->willReturnCallback(static fn (callable $operation): mixed => $operation());
         $connection->expects($this->once())->method('selectOne')->with('SHOW transaction_isolation', [], false)
@@ -320,7 +361,29 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
             if (str_contains($sql, 'from "fiscal_period_locks"')) {
                 return $mode === 'locked' ? [(object) ['start_date' => '2026-12-01', 'end_date' => '2026-12-31']] : [];
             }
+            if (str_contains($sql, 'from "sales_invoice_postings" as "p"')) {
+                if ($mode === 'split') {
+                    $scope = ['warehouse_id' => 1, 'customer_id' => 5, 'receivable_account_id' => 113, 'credit_account_id' => 410,
+                        'posting_date' => '2026-12-10', 'delivery_version' => 3];
+
+                    return [(object) ($scope + ['invoice_key' => self::INVOICE, 'journal_entry_id' => 90, 'receivable_bdt' => '150.00', 'unrounded_subtotal_bdt' => '150']),
+                        (object) ($scope + ['invoice_key' => self::SECOND_INVOICE, 'journal_entry_id' => 92, 'receivable_bdt' => '1350.00', 'unrounded_subtotal_bdt' => '1350'])];
+                }
+
+                return $mode === 'unbilled' ? [] : [(object) ['invoice_key' => self::INVOICE, 'warehouse_id' => 1, 'customer_id' => 5,
+                    'journal_entry_id' => 90, 'receivable_account_id' => 113, 'credit_account_id' => 410,
+                    'receivable_bdt' => '1500.00', 'posting_date' => '2026-12-10', 'delivery_version' => 3, 'unrounded_subtotal_bdt' => '1500']];
+            }
+            if (str_contains($sql, 'from "sales_invoice_draft_lines"')) {
+                return [(object) ['order_line_key' => self::LINE_1, 'quantity' => $mode === 'split' ? ($bindings[0] === self::INVOICE ? '1' : '9') : ($mode === 'short_invoice' ? '1' : '10'), 'product_id' => 10, 'unit_price_bdt' => '150.00']];
+            }
+            if (str_contains($sql, 'from "trade_return_postings" as "t"')) {
+                return $mode === 'sales_final' ? [(object) ['source_line' => self::LINE_1, 'quantity' => '7.500000']] : [];
+            }
             if (str_contains($sql, 'from "journal_entries"')) {
+                if ($bindings[0] === 'customer_credit_note') {
+                    return [(object) ['id' => 91, 'entry_key' => self::RETURN_KEY, 'posted_by' => 9]];
+                }
                 if (str_contains($sql, 'reverses_entry_id')) {
                     return $mode === 'reversed' ? [(object) ['id' => 99]] : [];
                 }
@@ -342,12 +405,34 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
                 return [(object) ['id' => 51, 'code' => '5100', 'classification' => 'expenses'],
                     (object) ['id' => 12, 'code' => '1210', 'classification' => 'assets']];
             }
+            if (str_contains($sql, 'from "journal_entry_lines" as "cn"')) {
+                return $mode === 'sales_final' ? [(object) ['invoice_key' => self::INVOICE, 'credited' => '1125.00']] : [];
+            }
             if (str_contains($sql, 'from "journal_entry_lines"')) {
+                if ($mode === 'split' && in_array($bindings[0], [90, 92], true)) {
+                    $amount = $bindings[0] === 90 ? '150.00' : '1350.00';
+
+                    return [(object) ['account_id' => 113, 'side' => 'debit', 'amount_bdt' => $amount, 'customer_id' => 5, 'invoice_key' => $bindings[0] === 90 ? self::INVOICE : self::SECOND_INVOICE],
+                        (object) ['account_id' => 410, 'side' => 'credit', 'amount_bdt' => $amount]];
+                }
+                if ($bindings[0] === 90) {
+                    return [(object) ['account_id' => 113, 'side' => 'debit', 'amount_bdt' => '1500.00', 'customer_id' => 5, 'invoice_key' => self::INVOICE],
+                        (object) ['account_id' => 410, 'side' => 'credit', 'amount_bdt' => '1500.00']];
+                }
+                if ($bindings[0] === 91) {
+                    return [(object) ['invoice_key' => self::INVOICE, 'amount_bdt' => '375.00']];
+                }
+
                 return [(object) ['account_id' => 51, 'side' => 'debit', 'amount_bdt' => '1000.00'],
                     (object) ['account_id' => 12, 'side' => 'credit', 'amount_bdt' => '1000.00']];
             }
             if (str_contains($sql, 'insert into "journal_entries"')) {
                 $trace->writes[] = $sql;
+                if ($bindings[2] === 'customer_credit_note') {
+                    $this->assertSame(['posting', 'customer_credit_note', self::RETURN_KEY, '2026-12-11', '375.00'], array_slice($bindings, 1, 5));
+
+                    return [(object) ['id' => 91]];
+                }
                 $this->assertSame(['posting', 'sales_return_cogs', self::RETURN_KEY, '2026-12-11', '250.00'], array_slice($bindings, 1, 5));
 
                 return [(object) ['id' => 81]];
@@ -522,6 +607,14 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
         $connection->method('insert')->willReturnCallback(static function (string $sql, array $bindings) use ($trace, $mode): bool {
             $trace->writes[] = $sql;
             if (str_contains($sql, 'insert into "journal_entry_lines"')) {
+                if ($bindings[0] === 113) {
+                    if ($mode === 'split') {
+                        $trace->allocations = [$bindings[4], $bindings[1], $bindings[22], $bindings[19]];
+                    }
+                    $trace->credit = [$bindings[0], $bindings[1], $bindings[3], $bindings[4], $bindings[7], $bindings[9], $bindings[10], $bindings[16]];
+
+                    return $mode !== 'credit_failure';
+                }
                 $trace->journal = [$bindings[0], $bindings[1], $bindings[7], $bindings[9], $bindings[10], $bindings[16]];
 
                 return $mode !== 'write_failure';

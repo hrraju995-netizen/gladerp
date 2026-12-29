@@ -196,7 +196,7 @@ class SalesDeliveryPostingTest extends TestCase
         $connection->expects($this->never())->method('getPdo');
         $connection->expects($this->never())->method('getReadPdo');
         $connection->method('getDriverName')->willReturn('pgsql');
-        $connection->method('transactionLevel')->willReturn(0, 1);
+        $connection->method('transactionLevel')->willReturn(0, 1, 1, 1, 1);
         $connection->expects($this->once())->method('transaction')->with($this->isCallable(), 1)
             ->willReturnCallback(static fn (callable $operation): mixed => $operation());
         $connection->expects($this->once())->method('selectOne')->with('SHOW transaction_isolation', [], false)

@@ -23,7 +23,14 @@ final readonly class TradeReturnPostingPlan
         public bool $replayed,
         public ?int $journalEntryId = null,
         public ?string $cogsReversedBdt = null,
+        public ?array $creditNote = null,
     ) {}
+
+    /** @param array{credit_note_key:string,journal_entry_id:string,amount_bdt:string,invoices:array<string,string>}|null $note */
+    public function withCreditNote(?array $note): self
+    {
+        return new self($this->entries, $this->remainingReturnableByLine, $this->replayed, $this->journalEntryId, $this->cogsReversedBdt, $note);
+    }
 
     public function withJournal(int $entryId, string $amount): self
     {

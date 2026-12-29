@@ -547,6 +547,9 @@ final class SupplierSettlementService
                     throw new DomainException('Reversal date cannot precede the original posting date.');
                 }
 
+                if ($originalRow->source_type === CustomerCreditNote::SOURCE) {
+                    throw new DomainException('A return credit note cannot be reversed independently of its stock return.');
+                }
                 if ($originalRow->source_type === 'supplier_bill') {
                     $billPosting = $this->connection->table('supplier_bill_postings')->useWritePdo()
                         ->where('bill_key', $originalRow->source_id)->lockForUpdate()->first(['supplier_id', 'warehouse_id', 'payable_bdt']);
@@ -620,7 +623,8 @@ final class SupplierSettlementService
                 if ($originalRow->source_type === 'supplier_bill' && $this->activeSettledAmountForBill($originalRow->source_id)->isPositive()) {
                     throw new DomainException('Reverse active Supplier Payments before reversing the posted Supplier Bill.');
                 }
-                if ($originalRow->source_type === 'sales_invoice' && $this->activeSettledAmountForInvoice($originalRow->source_id)->isPositive()) {
+                if ($originalRow->source_type === 'sales_invoice' && ($this->activeSettledAmountForInvoice($originalRow->source_id)->isPositive()
+                    || (new CustomerCreditNote($this->connection))->totals([$originalRow->source_id]) !== [])) {
                     throw new DomainException('Reverse active Customer Receipts before reversing the posted Sales Invoice.');
                 }
 

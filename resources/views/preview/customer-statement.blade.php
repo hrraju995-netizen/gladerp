@@ -25,7 +25,7 @@
     <div class="catalog-header-actions">
         <div>
             <h2 style="margin:0 0 6px;">Customer Statement · {{ $customer->code }} — {{ $customer->name }}</h2>
-            <p style="margin:0;">Total posted invoices: <strong>{{ $total_invoiced_bdt }} BDT</strong> · Total settled: <strong>{{ $total_settled_bdt }} BDT</strong> · Closing receivable: <strong>{{ $closing_receivable_bdt }} BDT</strong></p>
+            <p style="margin:0;">Total posted invoices: <strong>{{ $total_invoiced_bdt }} BDT</strong> · Credit notes <strong>{{ $total_credited_bdt ?? '0.00' }} BDT</strong> · Total settled: <strong>{{ $total_settled_bdt }} BDT</strong> · Closing receivable: <strong>{{ $closing_receivable_bdt }} BDT</strong></p>
         </div>
         @if(\Illuminate\Support\Facades\Route::has('catalog.customers.workspace'))
             <a class="btn-secondary-link" href="{{ route('catalog.customers.workspace') }}">← Customers Directory</a>
@@ -99,6 +99,7 @@
                 <tr>
                     <th scope="col">Sales Invoice</th>
                     <th scope="col">Posted receivable (BDT)</th>
+                    <th scope="col">Credit notes (BDT)</th>
                     <th scope="col">Settled (BDT)</th>
                     <th scope="col">Invoice outstanding (BDT)</th>
                 </tr>
@@ -108,11 +109,12 @@
                     <tr>
                         <th scope="row"><code>{{ $invoiceKey }}</code></th>
                         <td>{{ $invoiceSummary['invoiced_bdt'] }}</td>
+                        <td>{{ $invoiceSummary['credited_bdt'] ?? '0.00' }}</td>
                         <td>{{ $invoiceSummary['settled_bdt'] }}</td>
                         <td>{{ $invoiceSummary['outstanding_bdt'] }}</td>
                     </tr>
                 @empty
-                    <tr><td colspan="4">No posted sales invoices or receipts recorded for this customer.</td></tr>
+                    <tr><td colspan="5">No posted sales invoices or receipts recorded for this customer.</td></tr>
                 @endforelse
             </tbody>
         </table>
@@ -140,7 +142,7 @@
                         <th scope="row">#{{ $line['entry_id'] }} · <code>{{ $line['entry_key'] }}</code></th>
                         <td>{{ \Illuminate\Support\Carbon::parse($line['posting_date'])->format('d-m-Y') }}</td>
                         <td>
-                            {{ ucfirst($line['kind']) }}
+                            {{ $line['source_type'] === 'customer_credit_note' ? 'Customer Credit Note' : ucfirst($line['kind']) }}
                             @if($line['reverses_entry_id'] !== null)
                                 (reverses #{{ $line['reverses_entry_id'] }})
                             @endif

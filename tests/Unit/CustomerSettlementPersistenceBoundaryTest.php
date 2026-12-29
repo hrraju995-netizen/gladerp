@@ -194,14 +194,14 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
 
     public function test_receipt_lifecycle_posting_reduces_invoice_due_to_750_ignores_retry_and_blocks_over_receipt_and_ar_self_account(): void
     {
-        foreach (['receipt_create_fresh', 'receipt_create_replay'] as $mode) {
+        foreach (['receipt_create_fresh', 'receipt_create_credit', 'receipt_create_replay'] as $mode) {
             [$service, $request, $trace] = $this->settlementFixture($mode);
             $result = $service->createReceiptDraft($request, self::RECEIPT, self::INVOICE, 102, '2026-12-11', '250');
             $this->assertSame([
                 'receipt_key' => self::RECEIPT,
                 'invoice_key' => self::INVOICE,
                 'amount_bdt' => '250.00',
-                'projected_outstanding_bdt' => '750.00',
+                'projected_outstanding_bdt' => $mode === 'receipt_create_credit' ? '625.00' : '750.00',
                 'replayed' => $mode === 'receipt_create_replay',
             ], $result);
             $this->assertSame([], $trace->unexpected);
@@ -396,7 +396,7 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
         $submittedReceipt = $draftReceipt->submit(10, 1);
         $approvedReceipt = $submittedReceipt->approve(12, 2);
         $storedReceipt = match ($mode) {
-            'receipt_create_fresh', 'receipt_create_replay', 'receipt_create_same_ar_account', 'receipt_revise_fresh', 'receipt_review_submit' => $draftReceipt,
+            'receipt_create_fresh', 'receipt_create_credit', 'receipt_create_replay', 'receipt_create_same_ar_account', 'receipt_revise_fresh', 'receipt_review_submit' => $draftReceipt,
             'receipt_review_approve', 'receipt_review_return' => $submittedReceipt,
             default => $approvedReceipt,
         };
@@ -628,6 +628,9 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
 
                 return [];
             }
+            if (str_contains($sql, 'from "journal_entry_lines" as "cn"')) {
+                return $mode === 'receipt_create_credit' ? [(object) ['invoice_key' => self::INVOICE, 'credited' => '125.00']] : [];
+            }
             if (str_contains($sql, 'from "journal_entry_lines"')) {
                 if (str_contains($sql, 'select distinct "journal_entry_id"')) {
                     return [(object) ['journal_entry_id' => 301], (object) ['journal_entry_id' => 302]];
@@ -754,6 +757,9 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
                     'posting_date' => '2026-12-11',
                     'posted_by' => 9,
                 ]];
+            }
+            if (str_contains($sql, 'from "journal_entry_lines" as "cn"')) {
+                return $mode === 'receipt_create_credit' ? [(object) ['invoice_key' => self::INVOICE, 'credited' => '125.00']] : [];
             }
             if (str_contains($sql, 'from "journal_entry_lines"')) {
                 return [

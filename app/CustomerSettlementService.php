@@ -1250,12 +1250,13 @@ final class CustomerSettlementService
     {
         $invoiced = BigDecimal::of($postedReceivableBdt)->toScale(2);
         $settled = $this->activeSettledAmountForInvoice($invoiceKey);
-        $outstanding = $invoiced->minus($settled)->toScale(2);
-        if ($outstanding->isNegative()) {
+        $credit = (new CustomerCreditNote($this->connection))->totals([$invoiceKey])[$invoiceKey] ?? '0.00';
+        $outstanding = $invoiced->minus($settled)->minus($credit)->toScale(2);
+        if ($settled->compareTo($invoiced) > 0 || $invoiced->compareTo($credit) < 0) {
             throw new DomainException('Posted settlements exceed the posted Sales Invoice receivable.');
         }
 
-        return (string) $outstanding;
+        return (string) BigDecimal::max($outstanding, '0.00');
     }
 
     private function activeSettledAmountForInvoice(string $invoiceKey): BigDecimal

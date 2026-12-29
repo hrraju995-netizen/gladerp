@@ -8,7 +8,6 @@ use DateTimeInterface;
 use DomainException;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Str;
-use RuntimeException;
 
 /** Called under the delivery's existing product, warehouse and document locks. */
 final class SalesDeliveryCogs
@@ -95,26 +94,8 @@ final class SalesDeliveryCogs
             ['account_id' => $debit, 'side' => 'debit', 'amount_bdt' => $amount],
             ['account_id' => $credit, 'side' => 'credit', 'amount_bdt' => $amount],
         ]);
-        $entryId = $this->connection->table('journal_entries')->insertGetId([
-            'entry_key' => $journal->entryKey,
-            'kind' => $journal->kind,
-            'source_type' => $journal->sourceType,
-            'source_id' => $key,
-            'posting_date' => $date,
-            'balanced_total_bdt' => $journal->balancedTotalBdt,
-            'request_hash' => $journal->fingerprint(),
-            'posted_by' => $actor,
-            'posted_at' => $timestamp->format('Y-m-d H:i:sP'),
-        ]);
-        $lines = [];
-        foreach ($journal->lines as $line) {
-            $lines[] = ['journal_entry_id' => $entryId, ...$line];
-        }
-        if ($entryId < 1 || ! $this->connection->table('journal_entry_lines')->insert($lines)) {
-            throw new RuntimeException('COGS journal could not be saved.');
-        }
 
-        return $entryId;
+        return (new SalesJournalWriter($this->connection))->insert($journal, $timestamp);
     }
 
     public function replay(SalesDeliveryPostingPlan $plan, string $deliveryKey, int $actor): SalesDeliveryPostingPlan

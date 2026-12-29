@@ -186,6 +186,13 @@ final class TradeRegisterReportService
                     $journalIds[] = $this->identity($doc->journal_entry_id);
                 }
 
+                if ($kind === TradeOrderKind::Sales && $docKeys !== []) {
+                    $credits = (new CustomerCreditNote($this->connection))->totals($docKeys, $to);
+                    foreach ($postedDocs as $doc) {
+                        $doc->credited_bdt = $credits[$doc->invoice_key] ?? '0.00';
+                    }
+                }
+
                 $postedSettlements = $docKeys === []
                     ? collect()
                     : $this->connection->table($settlementTable)->useWritePdo()
@@ -271,6 +278,7 @@ final class TradeRegisterReportService
             $kind === 'purchase' ? 'Supplier Code' : 'Customer Code',
             $kind === 'purchase' ? 'Supplier Name' : 'Customer Name',
             'Posted Amount (BDT)',
+            ...($kind === 'sales' ? ['Credit Notes (BDT)'] : []),
             'Effective Amount (BDT)',
             'Settled (BDT)',
             'Outstanding (BDT)',
@@ -286,6 +294,7 @@ final class TradeRegisterReportService
                 $doc['party_code'],
                 $doc['party_name'],
                 $doc['posted_amount_bdt'],
+                ...($kind === 'sales' ? [$doc['credited_bdt']] : []),
                 $doc['effective_amount_bdt'],
                 $doc['settled_bdt'],
                 $doc['outstanding_bdt'],

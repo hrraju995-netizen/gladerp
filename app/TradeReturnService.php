@@ -465,6 +465,7 @@ final class TradeReturnService
                     return $kind === TradeOrderKind::Sales
                         ? (new SalesDeliveryCogs($this->connection, new StockValuationService($this->connection, $this->gate)))
                             ->replayReturn($plan, $returnKey, $actor)
+                            ->withCreditNote((new CustomerCreditNote($this->connection))->record($return, $actor, now('UTC'), true))
                         : $plan;
                 }
 
@@ -529,6 +530,7 @@ final class TradeReturnService
                 return $kind === TradeOrderKind::Sales
                     ? (new SalesDeliveryCogs($this->connection, new StockValuationService($this->connection, $this->gate)))
                         ->postReturn($plan, $return, $fulfilledLines, $actor, $now)
+                        ->withCreditNote((new CustomerCreditNote($this->connection))->record($return, $actor, $now, false))
                     : $plan;
             },
             true,

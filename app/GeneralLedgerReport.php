@@ -183,6 +183,7 @@ final class GeneralLedgerReport
 
         $ordered = self::sortedEntries($entries);
         $runningReceivable = BigDecimal::zero()->toScale(2);
+        $totalCredited = BigDecimal::of('0.00');
         $totalInvoiced = BigDecimal::zero()->toScale(2);
         $totalSettled = BigDecimal::zero()->toScale(2);
         $invoiceTotals = [];
@@ -207,6 +208,7 @@ final class GeneralLedgerReport
                 if (! isset($invoiceTotals[$invoiceKey])) {
                     $invoiceTotals[$invoiceKey] = [
                         'invoiced' => BigDecimal::zero()->toScale(2),
+                        'credited' => BigDecimal::of('0.00'),
                         'settled' => BigDecimal::zero()->toScale(2),
                     ];
                 }
@@ -215,6 +217,10 @@ final class GeneralLedgerReport
                     $delta = $line['side'] === 'debit' ? $amount : $amount->negated();
                     $invoiceTotals[$invoiceKey]['invoiced'] = $invoiceTotals[$invoiceKey]['invoiced']->plus($delta)->toScale(2);
                     $totalInvoiced = $totalInvoiced->plus($delta)->toScale(2);
+                } elseif ($entry->sourceType === CustomerCreditNote::SOURCE) {
+                    $delta = $line['side'] === 'credit' ? $amount : $amount->negated();
+                    $invoiceTotals[$invoiceKey]['credited'] = $invoiceTotals[$invoiceKey]['credited']->plus($delta);
+                    $totalCredited = $totalCredited->plus($delta);
                 } elseif ($entry->sourceType === 'customer_receipt') {
                     $delta = $line['side'] === 'credit' ? $amount : $amount->negated();
                     $invoiceTotals[$invoiceKey]['settled'] = $invoiceTotals[$invoiceKey]['settled']->plus($delta)->toScale(2);
@@ -247,18 +253,20 @@ final class GeneralLedgerReport
 
         $invoices = [];
         foreach ($invoiceTotals as $invoiceKey => $totals) {
-            $outstanding = $totals['invoiced']->minus($totals['settled'])->toScale(2);
-            if ($outstanding->isNegative()) {
+            $outstanding = $totals['invoiced']->minus($totals['settled'])->minus($totals['credited'])->toScale(2);
+            if ($totals['credited']->isNegative() || $totals['credited']->compareTo($totals['invoiced']) > 0
+                || $totals['settled']->compareTo($totals['invoiced']) > 0) {
                 throw new DomainException('Customer receipt settlements exceed posted invoice receivable.');
             }
             $invoices[$invoiceKey] = [
                 'invoiced_bdt' => (string) $totals['invoiced'],
+                ...($totals['credited']->isZero() ? [] : ['credited_bdt' => (string) $totals['credited']]),
                 'settled_bdt' => (string) $totals['settled'],
                 'outstanding_bdt' => (string) $outstanding,
             ];
         }
 
-        if ($runningReceivable->isNegative()) {
+        if ($runningReceivable->plus($totalCredited)->isNegative()) {
             throw new DomainException('Customer closing receivable cannot be negative without an advance workflow.');
         }
 
@@ -267,6 +275,7 @@ final class GeneralLedgerReport
             'lines' => $statementLines,
             'invoices' => $invoices,
             'total_invoiced_bdt' => (string) $totalInvoiced,
+            'total_credited_bdt' => (string) $totalCredited,
             'total_settled_bdt' => (string) $totalSettled,
             'closing_receivable_bdt' => (string) $runningReceivable,
         ];
@@ -996,7 +1005,7 @@ final class GeneralLedgerReport
 
             foreach ($statement['invoices'] as $invoiceKey => $invoiceSummary) {
                 $outstanding = BigDecimal::of($invoiceSummary['outstanding_bdt'])->toScale(2);
-                if (! $outstanding->isPositive()) {
+                if ($outstanding->isZero()) {
                     continue;
                 }
                 $invoiceDate = $invoiceDates[$customerId][$invoiceKey] ?? null;

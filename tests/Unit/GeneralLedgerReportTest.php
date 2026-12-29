@@ -518,6 +518,16 @@ class GeneralLedgerReportTest extends TestCase
         ], $statement['invoices'][$invoiceMain]);
         $this->assertSame(['1000.00', '750.00'], array_column($statement['lines'], 'running_receivable_bdt'));
 
+        $credit = PostedJournalEntry::posting(4, '60000000-0000-4000-8000-000000000004', 'customer_credit_note', 'RET-1', '2026-12-13', 9, [
+            ['account_id' => 401, 'side' => 'debit', 'amount_bdt' => '900.00'],
+            ['account_id' => 104, 'side' => 'credit', 'amount_bdt' => '900.00', 'customer_id' => 7, 'invoice_key' => $invoiceMain],
+        ]);
+        $credited = GeneralLedgerReport::customerStatement(7, $accounts, [...$entries, $credit]);
+        $this->assertSame('900.00', $credited['total_credited_bdt']);
+        $this->assertSame('250.00', $credited['total_settled_bdt']);
+        $this->assertSame('-150.00', $credited['closing_receivable_bdt']);
+        $this->assertSame('-150.00', GeneralLedgerReport::customerReceivableAging('2026-12-31', $accounts, [...$entries, $credit])['total_outstanding_bdt']);
+
         $arStatement = GeneralLedgerReport::accountStatement(104, $accounts, $entries);
         $this->assertSame('1000.00', $arStatement['debit_movement_bdt']);
         $this->assertSame('250.00', $arStatement['credit_movement_bdt']);

@@ -242,6 +242,7 @@ final class TradeReturnController
                     'remaining_returnable_by_line' => $plan->remainingReturnableByLine,
                     ...($kind === TradeOrderKind::Sales ? [
                         'cogs_reversed_bdt' => $plan->cogsReversedBdt,
+                        'credit_note' => $plan->creditNote,
                         'cogs_journal_entry_id' => $plan->journalEntryId === null ? null : (string) $plan->journalEntryId,
                     ] : []),
                 ],

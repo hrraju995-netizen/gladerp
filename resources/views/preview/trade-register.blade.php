@@ -53,6 +53,7 @@
                     <th scope="col">Journal Entry</th>
                     <th scope="col">{{ $register_kind === 'purchase' ? 'Supplier' : 'Customer' }}</th>
                     <th scope="col">Posted (BDT)</th>
+                    @if($register_kind === 'sales')<th scope="col">Credit notes (BDT)</th>@endif
                     <th scope="col">Effective (BDT)</th>
                     <th scope="col">Settled (BDT)</th>
                     <th scope="col">Outstanding (BDT)</th>
@@ -67,13 +68,14 @@
                         <td>#{{ $document['journal_entry_id'] }}</td>
                         <td>{{ $document['party_code'] }} — {{ $document['party_name'] }}</td>
                         <td>{{ $document['posted_amount_bdt'] }}</td>
+                        @if($register_kind === 'sales')<td>{{ $document['credited_bdt'] ?? '0.00' }}</td>@endif
                         <td>{{ $document['effective_amount_bdt'] }}</td>
                         <td>{{ $document['settled_bdt'] }}</td>
                         <td><strong>{{ $document['outstanding_bdt'] }}</strong></td>
                         <td>{{ $document['status'] }}</td>
                     </tr>
                 @empty
-                    <tr><td colspan="9">No posted documents recorded for this warehouse and period.</td></tr>
+                    <tr><td colspan="{{ $register_kind === 'sales' ? 10 : 9 }}">No posted documents recorded for this warehouse and period.</td></tr>
                 @endforelse
             </tbody>
         </table>
