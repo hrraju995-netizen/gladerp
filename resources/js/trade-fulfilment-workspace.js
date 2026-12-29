@@ -269,6 +269,11 @@ document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
                 status.textContent = result.replayed
                     ? 'Stock movement already posted (idempotent replay verified).'
                     : 'Stock movement posted to warehouse ledger.';
+                if (kind === 'sales') {
+                    status.textContent += result.cogs_journal_entry_id
+                        ? ' COGS ' + result.cogs_bdt + ' BDT · Journal #' + result.cogs_journal_entry_id
+                        : ' No linked COGS journal. Review this previous delivery with accounting.';
+                }
             } else {
                 if (!validDraft(result?.data, operation.key)
                     || (operation.action === 'edit'

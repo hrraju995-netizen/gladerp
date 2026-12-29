@@ -14,7 +14,6 @@ use Illuminate\Http\Request;
 use RuntimeException;
 use Throwable;
 
-/** Unrouted source; does not grant permissions or post stock or accounts. */
 final class TradeFulfilmentDraftService
 {
     public function __construct(private Connection $connection, private Gate $gate,
@@ -146,7 +145,7 @@ final class TradeFulfilmentDraftService
         }
     }
 
-    /** Unrouted. The posting policy must independently verify Q35 delivery eligibility, period, costing and authority. */
+    /** Stock issues, delivery audit and COGS share one transaction. */
     public function postSalesDelivery(Request $request, string $orderKey, string $deliveryKey, int $expectedVersion): SalesDeliveryPostingPlan
     {
         $kind = TradeOrderKind::Sales;
@@ -245,13 +244,14 @@ final class TradeFulfilmentDraftService
                 }
                 $plan = SalesDeliveryPostingPlan::prepare($order, $delivery, $expectedVersion, $actor, $totals, $hashes);
                 $audit = $this->connection->table('sales_delivery_postings')->useWritePdo()->where('delivery_key', $deliveryKey)->first();
+                $costing = new SalesDeliveryCogs($this->connection, new StockValuationService($this->connection, $this->gate));
                 if ($plan->replayed) {
                     if (! $audit || $this->identity($audit->actor_id) !== $actor || $audit->order_key !== $orderKey
                         || $this->identity($audit->delivery_version) !== $expectedVersion || $audit->delivery_hash !== $delivery->request->fingerprint()) {
                         throw new DomainException('Delivery posting audit mismatch.');
                     }
 
-                    return $plan;
+                    return $costing->replay($plan, $deliveryKey, $actor);
                 }
                 if ($audit !== null) {
                     throw new DomainException('Posting audit exists without delivery entries.');
@@ -292,7 +292,7 @@ final class TradeFulfilmentDraftService
                     throw new RuntimeException('Delivery posting audit failed.');
                 }
 
-                return $plan;
+                return $costing->post($plan, $deliveryKey, $order->warehouseId, $actor, $now->copy()->setTimezone('Asia/Dhaka'));
             }, 1);
         } catch (Throwable) {
             throw new RuntimeException('Sales Delivery posting was not confirmed. Reconcile the original delivery.');

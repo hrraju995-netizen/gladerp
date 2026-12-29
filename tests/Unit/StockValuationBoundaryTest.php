@@ -158,7 +158,7 @@ class StockValuationBoundaryTest extends TestCase
                 return $forReport ? [(object) ['stock_ledger_entry_id' => 1, 'unit_cost_bdt' => '105.000000']] : [];
             }
             if (str_contains($sql, 'from "supplier_bill_allocation_lines"')) {
-                return [(object) ['receipt_key' => 'GRN-1', 'order_line_key' => 'L1', 'unit_price_bdt' => '140.000000']];
+                return [(object) ['receipt_key' => 'GRN-1', 'order_line_key' => 'L1', 'quantity' => '4.000000', 'unit_price_bdt' => '140.000000']];
             }
             if (str_contains($sql, 'from "products"')) {
                 return [(object) ['id' => 10, 'code' => 'PRD-010', 'name' => 'Basmati Rice', 'unit' => 'kg']];

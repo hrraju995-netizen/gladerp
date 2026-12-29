@@ -17,6 +17,8 @@ use App\TradeOrderKind;
 use App\VerifiedMfaSession;
 use DomainException;
 use Illuminate\Auth\Access\Response;
+use Illuminate\Config\Repository;
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
@@ -25,6 +27,8 @@ use Illuminate\Database\Query\Processors\PostgresProcessor;
 use Illuminate\Http\Request;
 use Illuminate\Session\ArraySessionHandler;
 use Illuminate\Session\Store;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
@@ -75,8 +79,13 @@ class SalesDeliveryPostingTest extends TestCase
         }
     }
 
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
     public function test_post_sales_delivery_is_disabled_without_policy_enforces_no_negative_stock_and_replays_cleanly(): void
     {
+        $container = new Container;
+        $container->instance('config', new Repository(['business' => require dirname(__DIR__, 2).'/config/business.php']));
+        Container::setInstance($container);
         $unwiredConnection = $this->createMock(Connection::class);
         $unwiredConnection->expects($this->never())->method('transaction');
         $unwiredGate = $this->createMock(Gate::class);
@@ -95,13 +104,13 @@ class SalesDeliveryPostingTest extends TestCase
         $order = $this->approvedSalesOrder();
         $delivery = $this->approvedDelivery($order, '4.500000');
 
-        foreach (['fresh', 'replay', 'negative_stock'] as $mode) {
+        foreach (['fresh', 'replay', 'negative_stock', 'missing_cost', 'locked', 'journal_failure'] as $mode) {
             [$service, $authRequest, $trace] = $this->postingFixture($order, $delivery, $mode);
             $plan = null;
             try {
                 $plan = $service->postSalesDelivery($authRequest, self::ORDER, self::DELIVERY, 3);
             } catch (RuntimeException $error) {
-                $this->assertSame('negative_stock', $mode);
+                $this->assertContains($mode, ['negative_stock', 'missing_cost', 'locked', 'journal_failure']);
                 $this->assertStringContainsString('not confirmed', $error->getMessage());
             }
 
@@ -111,7 +120,12 @@ class SalesDeliveryPostingTest extends TestCase
                 $this->assertNotNull($plan);
                 $this->assertFalse($plan->replayed);
                 $this->assertSame([self::LINE_1 => '5.500000'], $plan->remainingByOrderLine);
-                $this->assertCount(2, $trace->writes);
+                $this->assertCount(4, $trace->writes);
+                $this->assertSame('450.00', $plan->cogsBdt);
+                $this->assertSame(71, $plan->journalEntryId);
+                $this->assertStringContainsString('insert into "journal_entries"', $trace->writes[2]);
+                $this->assertStringContainsString('insert into "journal_entry_lines"', $trace->writes[3]);
+                $this->assertSame([51, '450.00', 'debit', 12, '450.00', 'credit'], $trace->journal);
                 $this->assertStringContainsString('insert into "stock_ledger_entries"', $trace->writes[0]);
                 $this->assertStringContainsString('insert into "sales_delivery_postings"', $trace->writes[1]);
                 $this->assertSame(['10.000000', '5.500000'], $trace->beforeAfter);
@@ -128,12 +142,17 @@ class SalesDeliveryPostingTest extends TestCase
             } elseif ($mode === 'replay') {
                 $this->assertNotNull($plan);
                 $this->assertTrue($plan->replayed);
+                $this->assertSame(71, $plan->journalEntryId);
                 $this->assertSame([], $plan->entries);
                 $this->assertSame([self::LINE_1 => '5.500000'], $plan->remainingByOrderLine);
                 $this->assertSame([], $trace->writes);
             } else {
                 $this->assertNull($plan);
-                $this->assertSame([], $trace->writes);
+                $this->assertCount(match ($mode) {
+                    'negative_stock' => 0,
+                    'journal_failure' => 4,
+                    default => 2,
+                }, $trace->writes);
             }
         }
     }
@@ -177,7 +196,7 @@ class SalesDeliveryPostingTest extends TestCase
         $connection->expects($this->never())->method('getPdo');
         $connection->expects($this->never())->method('getReadPdo');
         $connection->method('getDriverName')->willReturn('pgsql');
-        $connection->method('transactionLevel')->willReturn(0);
+        $connection->method('transactionLevel')->willReturn(0, 1);
         $connection->expects($this->once())->method('transaction')->with($this->isCallable(), 1)
             ->willReturnCallback(static fn (callable $operation): mixed => $operation());
         $connection->expects($this->once())->method('selectOne')->with('SHOW transaction_isolation', [], false)
@@ -253,12 +272,33 @@ class SalesDeliveryPostingTest extends TestCase
                     ]];
                 }
                 if (str_contains($sql, 'from "products"')) {
-                    return [(object) ['id' => 55]];
+                    return [(object) ['id' => 55, 'code' => 'P55', 'name' => 'Test product', 'unit' => 'kg']];
+                }
+                if (str_contains($sql, 'from "fiscal_period_locks"')) {
+                    return $mode === 'locked' ? [(object) ['start_date' => $bindings[0], 'end_date' => $bindings[0]]] : [];
+                }
+                if (str_contains($sql, 'from "opening_stock_unit_costs"')) {
+                    return $mode === 'missing_cost' ? [] : [(object) ['stock_ledger_entry_id' => 1, 'unit_cost_bdt' => '100.000000']];
+                }
+                if (str_contains($sql, 'from "ledger_accounts"')) {
+                    return [(object) ['id' => 51, 'code' => '5100', 'classification' => 'expenses'],
+                        (object) ['id' => 12, 'code' => '1210', 'classification' => 'assets']];
+                }
+                if (str_contains($sql, 'from "journal_entries"')) {
+                    return str_contains($sql, 'reverses_entry_id') ? [] : [(object) ['id' => 71, 'posted_by' => 9, 'balanced_total_bdt' => '450.00']];
                 }
                 if (str_contains($sql, 'from "warehouses"')) {
                     return [(object) ['id' => 2]];
                 }
                 if (str_contains($sql, 'from "stock_ledger_entries"')) {
+                    if (str_contains($sql, 'order by "id"')) {
+                        return [
+                            (object) ['id' => 1, 'kind' => 'opening', 'source_type' => 'opening_stock', 'source_id' => '1',
+                                'source_line' => '1', 'warehouse_id' => 2, 'product_id' => 55, 'quantity' => '10.000000', 'recorded_at' => '2026-12-01'],
+                            (object) ['id' => 2, 'kind' => 'issue', 'source_type' => 'delivery', 'source_id' => self::DELIVERY,
+                                'source_line' => self::LINE_1, 'warehouse_id' => 2, 'product_id' => 55, 'quantity' => '4.500000', 'recorded_at' => '2026-12-02'],
+                        ];
+                    }
                     if (str_contains($sql, 'group by "source_line"')) {
                         return $mode === 'replay'
                             ? [(object) ['source_line' => self::LINE_1, 'total' => '4.500000']]
@@ -296,8 +336,19 @@ class SalesDeliveryPostingTest extends TestCase
                 throw new RuntimeException('Unexpected delivery SQL: '.$sql);
             },
         );
-        $connection->method('insert')->willReturnCallback(static function (string $sql, array $bindings) use ($trace): bool {
+        $connection->method('selectFromWriteConnection')->willReturnCallback(function (string $sql, array $bindings) use ($trace): array {
             $trace->writes[] = $sql;
+            $this->assertSame(['posting', 'sales_delivery_cogs', self::DELIVERY], array_slice($bindings, 1, 3));
+
+            return [(object) ['id' => 71]];
+        });
+        $connection->method('insert')->willReturnCallback(static function (string $sql, array $bindings) use ($trace, $mode): bool {
+            $trace->writes[] = $sql;
+            if (str_contains($sql, 'insert into "journal_entry_lines"')) {
+                $trace->journal = [$bindings[0], $bindings[1], $bindings[7], $bindings[9], $bindings[10], $bindings[16]];
+
+                return $mode !== 'journal_failure';
+            }
             if (str_contains($sql, 'insert into "stock_ledger_entries"')) {
                 $trace->beforeAfter = [$bindings[9], $bindings[10]];
             }

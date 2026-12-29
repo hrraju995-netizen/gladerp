@@ -207,100 +207,7 @@ final class StockValuationService
                     throw new DomainException('Assigned warehouse access denied for stock valuation.');
                 }
 
-                $ledgerQuery = $this->connection->table('stock_ledger_entries')->useWritePdo()->orderBy('id');
-                if ($normalizedDate !== null) {
-                    $cutoffUtc = (new DateTimeImmutable($normalizedDate.' 23:59:59.999999', new DateTimeZone('Asia/Dhaka')))
-                        ->setTimezone(new DateTimeZone('UTC'))
-                        ->format('Y-m-d H:i:s.uP');
-                    $ledgerQuery->where('recorded_at', '<=', $cutoffUtc);
-                }
-
-                $entries = $ledgerQuery->get([
-                    'id',
-                    'source_type',
-                    'source_id',
-                    'source_line',
-                    'kind',
-                    'product_id',
-                    'warehouse_id',
-                    'destination_warehouse_id',
-                    'dispatch_id',
-                    'quantity',
-                    'on_hand_before',
-                    'on_hand_after',
-                    'recorded_at',
-                ]);
-
-                $productIds = [];
-                $openingEntryIds = [];
-                $adjustmentInEntryIds = [];
-                $goodsReceiptKeys = [];
-                foreach ($entries as $entry) {
-                    $entryId = $this->identity($entry->id);
-                    $productIds[$this->identity($entry->product_id)] = true;
-                    if ($entry->kind === StockMovementKind::Opening->value) {
-                        $openingEntryIds[] = $entryId;
-                    } elseif ($entry->kind === StockMovementKind::Receipt->value && $entry->source_type === 'stock_adjustment_in') {
-                        $adjustmentInEntryIds[] = $entryId;
-                    } elseif ($entry->kind === StockMovementKind::Receipt->value && $entry->source_type === 'goods_receipt') {
-                        $goodsReceiptKeys[$entry->source_id] = true;
-                    }
-                }
-
-                $inboundCosts = [];
-                if ($openingEntryIds !== []) {
-                    foreach ($this->connection->table('opening_stock_unit_costs')->useWritePdo()
-                        ->whereIn('stock_ledger_entry_id', $openingEntryIds)
-                        ->get(['stock_ledger_entry_id', 'unit_cost_bdt']) as $row) {
-                        $inboundCosts[$this->identity($row->stock_ledger_entry_id)] = SupplierBillUnitPrice::decimal($row->unit_cost_bdt);
-                    }
-                }
-                if ($adjustmentInEntryIds !== []) {
-                    foreach ($this->connection->table('stock_adjustment_unit_costs')->useWritePdo()
-                        ->whereIn('stock_ledger_entry_id', $adjustmentInEntryIds)
-                        ->get(['stock_ledger_entry_id', 'unit_cost_bdt']) as $row) {
-                        $inboundCosts[$this->identity($row->stock_ledger_entry_id)] = SupplierBillUnitPrice::decimal($row->unit_cost_bdt);
-                    }
-                }
-                if ($goodsReceiptKeys !== []) {
-                    $receiptPrices = [];
-                    foreach ($this->connection->table('supplier_bill_allocation_lines')->useWritePdo()
-                        ->whereIn('receipt_key', array_keys($goodsReceiptKeys))
-                        ->whereNotNull('unit_price_bdt')
-                        ->get(['receipt_key', 'order_line_key', 'unit_price_bdt']) as $row) {
-                        $receiptPrices[$row->receipt_key][$row->order_line_key] = SupplierBillUnitPrice::decimal($row->unit_price_bdt);
-                    }
-                    foreach ($entries as $entry) {
-                        if ($entry->kind === StockMovementKind::Receipt->value
-                            && $entry->source_type === 'goods_receipt'
-                            && isset($receiptPrices[$entry->source_id][$entry->source_line])) {
-                            $inboundCosts[$this->identity($entry->id)] = $receiptPrices[$entry->source_id][$entry->source_line];
-                        }
-                    }
-                }
-
-                $productsById = [];
-                if ($productIds !== []) {
-                    foreach ($this->connection->table('products')->useWritePdo()
-                        ->whereIn('id', array_keys($productIds))
-                        ->get(['id', 'code', 'name', 'unit']) as $product) {
-                        $productsById[$this->identity($product->id)] = [
-                            'code' => $product->code,
-                            'name' => $product->name,
-                            'unit' => $product->unit,
-                        ];
-                    }
-                }
-
-                $valuation = StockValuationEngine::evaluate(
-                    $productsById,
-                    $entries->all(),
-                    $inboundCosts,
-                    $method,
-                    $warehouseId,
-                    [],
-                    $strictCosting,
-                );
+                $valuation = $this->valueStock($warehouseId, $method, $normalizedDate, $strictCosting);
 
                 return [
                     'warehouse' => [
@@ -312,6 +219,173 @@ final class StockValuationService
                     ...$valuation,
                 ];
             },
+        );
+    }
+
+    /** @param list<StockPostingRequest> $issues */
+    public function deliveryCost(string $deliveryKey, int $warehouseId, array $issues, InventoryCostingMethod $method): string
+    {
+        $expected = [];
+        $products = [];
+        foreach ($issues as $issue) {
+            $expected[$issue->sourceLine] = $issue;
+            $products[$issue->productId] = true;
+        }
+        if ($expected === [] || $this->connection->transactionLevel() < 1) {
+            throw new DomainException('Delivery costs require stock issues in the posting transaction.');
+        }
+
+        $valuation = $this->valueStock($warehouseId, $method, null, false, array_keys($products));
+        $total = BigDecimal::of('0.00');
+        foreach ($valuation['valued_movements'] as $movement) {
+            if ($movement['source_type'] !== 'delivery' || $movement['source_id'] !== $deliveryKey) {
+                continue;
+            }
+            $issue = $expected[$movement['source_line']] ?? null;
+            if ($issue === null || $movement['kind'] !== StockMovementKind::Issue->value
+                || $movement['product_id'] !== $issue->productId || $movement['quantity'] !== $issue->quantity->decimal()
+                || $movement['movement_value_bdt'] === null) {
+                throw new DomainException('Delivery cost is missing or inconsistent.');
+            }
+            $total = $total->plus($movement['movement_value_bdt']);
+            unset($expected[$movement['source_line']]);
+        }
+        if ($expected !== [] || $total->isZero()) {
+            throw new DomainException('Delivery cost is incomplete or zero.');
+        }
+
+        return (string) $total->toScale(2);
+    }
+
+    /**
+     * @param  list<int>  $productFilter
+     * @return array<string, mixed>
+     */
+    private function valueStock(int $warehouseId, InventoryCostingMethod $method, ?string $normalizedDate, bool $strictCosting, array $productFilter = []): array
+    {
+        $ledgerQuery = $this->connection->table('stock_ledger_entries')->useWritePdo()->orderBy('id');
+        if ($productFilter !== []) {
+            $ledgerQuery->whereIn('product_id', $productFilter);
+        }
+        if ($normalizedDate !== null) {
+            $cutoffUtc = (new DateTimeImmutable($normalizedDate.' 23:59:59.999999', new DateTimeZone('Asia/Dhaka')))
+                ->setTimezone(new DateTimeZone('UTC'))
+                ->format('Y-m-d H:i:s.uP');
+            $ledgerQuery->where('recorded_at', '<=', $cutoffUtc);
+        }
+
+        $entries = $ledgerQuery->get([
+            'id',
+            'source_type',
+            'source_id',
+            'source_line',
+            'kind',
+            'product_id',
+            'warehouse_id',
+            'destination_warehouse_id',
+            'dispatch_id',
+            'quantity',
+            'on_hand_before',
+            'on_hand_after',
+            'recorded_at',
+        ]);
+
+        $productIds = [];
+        $openingEntryIds = [];
+        $adjustmentInEntryIds = [];
+        $goodsReceiptKeys = [];
+        $returns = [];
+        $issues = [];
+        foreach ($entries as $entry) {
+            $entryId = $this->identity($entry->id);
+            $productIds[$this->identity($entry->product_id)] = true;
+            if ($entry->source_type === 'sales_return') {
+                $returns[$entry->source_id][] = $entry;
+            } elseif ($entry->source_type === 'delivery') {
+                $issues[$entry->source_id][$entry->source_line] = $entryId;
+            }
+            if ($entry->kind === StockMovementKind::Opening->value) {
+                $openingEntryIds[] = $entryId;
+            } elseif ($entry->kind === StockMovementKind::Receipt->value && $entry->source_type === 'stock_adjustment_in') {
+                $adjustmentInEntryIds[] = $entryId;
+            } elseif ($entry->kind === StockMovementKind::Receipt->value && $entry->source_type === 'goods_receipt') {
+                $goodsReceiptKeys[$entry->source_id] = true;
+            }
+        }
+
+        $inboundCosts = [];
+        $returnLinks = [];
+        if ($returns !== []) {
+            foreach ($this->connection->table('trade_return_postings')->useWritePdo()
+                ->whereIn('return_key', array_keys($returns))->get(['return_key', 'fulfilment_key']) as $posting) {
+                foreach ($returns[$posting->return_key] as $entry) {
+                    $returnLinks[$entry->id] = $issues[$posting->fulfilment_key][$entry->source_line] ?? null;
+                }
+            }
+        }
+        if ($openingEntryIds !== []) {
+            foreach ($this->connection->table('opening_stock_unit_costs')->useWritePdo()
+                ->whereIn('stock_ledger_entry_id', $openingEntryIds)
+                ->get(['stock_ledger_entry_id', 'unit_cost_bdt']) as $row) {
+                $inboundCosts[$this->identity($row->stock_ledger_entry_id)] = SupplierBillUnitPrice::decimal($row->unit_cost_bdt);
+            }
+        }
+        if ($adjustmentInEntryIds !== []) {
+            foreach ($this->connection->table('stock_adjustment_unit_costs')->useWritePdo()
+                ->whereIn('stock_ledger_entry_id', $adjustmentInEntryIds)
+                ->get(['stock_ledger_entry_id', 'unit_cost_bdt']) as $row) {
+                $inboundCosts[$this->identity($row->stock_ledger_entry_id)] = SupplierBillUnitPrice::decimal($row->unit_cost_bdt);
+            }
+        }
+        if ($goodsReceiptKeys !== []) {
+            $receiptPrices = [];
+            foreach ($this->connection->table('supplier_bill_allocation_lines')->useWritePdo()
+                ->join('supplier_bill_draft_receipts as r', 'r.allocation_key', '=', 'supplier_bill_allocation_lines.allocation_key')
+                ->join('supplier_bill_drafts as b', 'b.bill_key', '=', 'r.bill_key')
+                ->where('b.state', 'approved')
+                ->whereIn('r.receipt_key', array_keys($goodsReceiptKeys))
+                ->whereNotNull('unit_price_bdt')
+                ->get(['r.receipt_key', 'order_line_key', 'unit_price_bdt', 'quantity']) as $row) {
+                $price = SupplierBillUnitPrice::decimal($row->unit_price_bdt);
+                $prior = $receiptPrices[$row->receipt_key][$row->order_line_key] ?? null;
+                $receiptPrices[$row->receipt_key][$row->order_line_key] = [
+                    'price' => $prior === null || $prior['price'] === $price ? $price : null,
+                    'quantity' => BigDecimal::of($prior['quantity'] ?? '0')->plus($row->quantity),
+                ];
+            }
+            foreach ($entries as $entry) {
+                if ($entry->kind === StockMovementKind::Receipt->value
+                    && $entry->source_type === 'goods_receipt'
+                    && isset($receiptPrices[$entry->source_id][$entry->source_line])) {
+                    $cost = $receiptPrices[$entry->source_id][$entry->source_line];
+                    if ($cost['price'] !== null && $cost['quantity']->compareTo($entry->quantity) === 0) {
+                        $inboundCosts[$this->identity($entry->id)] = $cost['price'];
+                    }
+                }
+            }
+        }
+
+        $productsById = [];
+        if ($productIds !== []) {
+            foreach ($this->connection->table('products')->useWritePdo()
+                ->whereIn('id', array_keys($productIds))
+                ->get(['id', 'code', 'name', 'unit']) as $product) {
+                $productsById[$this->identity($product->id)] = [
+                    'code' => $product->code,
+                    'name' => $product->name,
+                    'unit' => $product->unit,
+                ];
+            }
+        }
+
+        return StockValuationEngine::evaluate(
+            $productsById,
+            $entries->all(),
+            $inboundCosts,
+            $method,
+            $warehouseId,
+            $returnLinks,
+            $strictCosting,
         );
     }
 

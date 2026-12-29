@@ -112,7 +112,7 @@
             @if($permissions[$action] ?? false)<button type="button" data-fulfil-action="{{ $action }}" disabled>{{ $label }}</button>@endif
         @endforeach
         @if($permissions['post'] ?? false)
-            <button type="button" data-fulfil-action="post" disabled>{{ $kind === 'purchase' ? 'Post Goods Receipt to Stock Ledger' : 'Post Delivery to Stock Ledger' }}</button>
+            <button type="button" data-fulfil-action="post" disabled>{{ $kind === 'purchase' ? 'Post Goods Receipt to Stock Ledger' : 'Post Delivery to Stock Ledger & COGS to General Ledger' }}</button>
         @endif
     </fieldset>
     <section data-fulfil-pending hidden aria-label="Unconfirmed draft request">

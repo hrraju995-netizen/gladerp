@@ -21,7 +21,14 @@ final readonly class SalesDeliveryPostingPlan
         public array $entries,
         public array $remainingByOrderLine,
         public bool $replayed,
+        public ?int $journalEntryId = null,
+        public ?string $cogsBdt = null,
     ) {}
+
+    public function withJournal(int $entryId, string $amount): self
+    {
+        return new self($this->entries, $this->remainingByOrderLine, $this->replayed, $entryId, $amount);
+    }
 
     /**
      * @param  array<string, string>  $deliveredByOrderLine  Effective totals, including any prior posting of this delivery.

@@ -154,6 +154,10 @@ final class TradeFulfilmentDraftController
                 'data' => TradeFulfilmentInput::present($details['document']),
                 'posting_recorded' => true,
                 'entries_count' => count($plan->entries),
+                ...($type === TradeOrderKind::Sales ? [
+                    'cogs_bdt' => $plan->cogsBdt,
+                    'cogs_journal_entry_id' => $plan->journalEntryId === null ? null : (string) $plan->journalEntryId,
+                ] : []),
                 'replayed' => $plan->replayed,
             ], $plan->replayed ? 200 : 201, ['Cache-Control' => 'no-store']);
         });

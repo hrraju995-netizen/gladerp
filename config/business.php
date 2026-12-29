@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 return [
     'currency' => env('APP_CURRENCY', 'BDT'),
+    'delivery_costing_method' => env('SHADE_ERP_DELIVERY_COSTING_METHOD', 'weighted_average'),
     'display_date_format' => env('APP_DATE_FORMAT', 'd-m-Y'),
     'fiscal_year_start_month' => (int) env('APP_FISCAL_YEAR_START_MONTH', 7),
     'runtime_enabled' => (bool) env('SHADE_ERP_RUNTIME_ENABLED', env('APP_ENV') !== 'testing'),
