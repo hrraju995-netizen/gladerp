@@ -280,7 +280,10 @@ final class StockValuationService
             $key = $movement['source_id'];
             $line = $movement['source_line'];
             $value = $movement['movement_value_bdt'];
-            if ($movement['source_type'] === 'delivery' && $key === $return->fulfilmentKey) {
+            if ($movement['source_type'] === SalesReturnReversal::STOCK && isset($costs[$key])) {
+                $reversed = $reversed->minus($costs[$key]);
+                unset($costs[$key]);
+            } elseif ($movement['source_type'] === 'delivery' && $key === $return->fulfilmentKey) {
                 if ($value === null || $movement['kind'] !== 'issue' || ! isset($issues[$line])
                     || $issues[$line]['product_id'] !== $movement['product_id'] || $issues[$line]['quantity'] !== $movement['quantity']) {
                     throw new DomainException('Original delivery issue mismatch.');

@@ -12,6 +12,7 @@ use App\TradeReturnService;
 use Closure;
 use DomainException;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Gate;
@@ -91,6 +92,35 @@ final class TradeReturnController
         Gate::authorize('sales.returns.post');
 
         return $this->postReturn($request, TradeOrderKind::Sales, $return);
+    }
+
+    public function reverseSalesReturn(Request $request, string $return): JsonResponse|RedirectResponse
+    {
+        Gate::authorize('sales.returns.post');
+        Gate::authorize('accounting.journals.reverse');
+        $data = Validator::make(['return' => $return, 'payload' => $request->except('_token')], [
+            'return' => TradeOrderInput::keyRules(),
+            'payload' => ['required', 'array:reversal_key,reason'],
+            'payload.reversal_key' => TradeOrderInput::keyRules(),
+            'payload.reason' => ['required', 'string', 'max:1000', 'not_regex:/[[:cntrl:]]/u'],
+        ])->validate();
+        $payload = $data['payload'];
+        $response = $this->respond(function (TradeReturnService $service) use ($request, $return, $payload): JsonResponse {
+            $result = $service->reverseSalesReturn($request, $return, $payload['reversal_key'], $payload['reason']);
+
+            return new JsonResponse(['data' => $result], $result['replayed'] ? 200 : 201, ['Cache-Control' => 'no-store']);
+        });
+        if ($request->expectsJson()) {
+            return $response;
+        }
+        if (! $response->isSuccessful()) {
+            return back()->withErrors(['reversal' => 'Reversal not confirmed. Check stock movements, later returns, credit usage and the accounting period.'])
+                ->with('return_retry', ['return' => $return, 'key' => $payload['reversal_key']]);
+        }
+        $result = $response->getData(true)['data'];
+
+        return back()->with('return_status', 'Sales return reversed in COGS journal #'.$result['cogs_reversal_id']
+            .($result['credit_note_reversal_id'] ? ' and credit note journal #'.$result['credit_note_reversal_id'] : '').'.');
     }
 
     private function renderReport(Request $request, TradeOrderKind $kind, string $order, string $fulfilment): Response

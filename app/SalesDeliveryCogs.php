@@ -14,7 +14,7 @@ final class SalesDeliveryCogs
 {
     private const SOURCE = 'sales_delivery_cogs';
 
-    private const RETURN_SOURCE = 'sales_return_cogs';
+    public const RETURN_SOURCE = 'sales_return_cogs';
 
     public function __construct(private Connection $connection, private StockValuationService $valuation) {}
 

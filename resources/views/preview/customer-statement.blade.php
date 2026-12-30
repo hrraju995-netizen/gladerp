@@ -270,7 +270,12 @@
                                     (reversed)
                                 @endif
                             @else
-                                {{ $line['source_type'] === 'customer_credit_note' ? 'Customer Credit Note' : ucfirst($line['kind']) }}
+                                @if($line['source_type'] === 'customer_credit_note' && $line['kind'] === 'reversal')
+                                    Credit note reversal
+                                    <p>{{ $line['reversal_reason'] ?? '' }}</p>
+                                @else
+                                    {{ $line['source_type'] === 'customer_credit_note' ? 'Customer Credit Note' : ucfirst($line['kind']) }}
+                                @endif
                             @endif
                             @if($line['reverses_entry_id'] !== null)
                                 (reverses #{{ $line['reverses_entry_id'] }})

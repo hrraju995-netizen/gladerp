@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Tests\Unit;
 
 use App\CustomerCreditNote;
+use App\FinancialPostingAuthorization;
 use App\Http\TradeReturnController;
 use App\Models\User;
 use App\OrderApprovalState;
+use App\PostedJournalEntry;
 use App\StockMovementKind;
 use App\StockPostingAuthorization;
 use App\StockPostingRequest;
@@ -29,6 +31,7 @@ use Illuminate\Database\Query\Processors\PostgresProcessor;
 use Illuminate\Http\Request;
 use Illuminate\Session\ArraySessionHandler;
 use Illuminate\Session\Store;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Facade;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
@@ -135,6 +138,39 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
 
     #[RunInSeparateProcess]
     #[PreserveGlobalState(false)]
+    public function test_sales_return_reversal_is_atomic_scoped_and_replay_safe(): void
+    {
+        Carbon::setTestNow('2026-12-18 12:00:00');
+        $doc = $this->approvedReturn(TradeOrderKind::Sales);
+        foreach (['fresh', 'unbilled', 'replay', 'conflict', 'spent', 'later', 'consumed', 'short', 'tampered', 'partial', 'closed', 'failure'] as $case) {
+            [$service, $request, $trace] = $this->returnFixture($doc, 'undo_'.$case);
+            try {
+                $result = $service->reverseSalesReturn($request, self::RETURN_KEY, self::ORDER, 'Wrong return.');
+                $this->assertContains($case, ['fresh', 'unbilled', 'replay']);
+                $this->assertSame($case === 'replay', $result['replayed']);
+                $this->assertSame(120, $result['cogs_reversal_id']);
+                $this->assertSame($case === 'unbilled' ? null : 121, $result['credit_note_reversal_id']);
+                $this->assertCount(match ($case) {
+                    'replay' => 0, 'unbilled' => 3, default => 5
+                }, $trace->writes);
+                if ($case !== 'replay') {
+                    $this->assertSame(['4.000000', '1.500000'], $trace->beforeAfter);
+                    $this->assertSame([102, '250.00', 'credit', 510, '250.00', 'debit'], $trace->journal);
+                    if ($case === 'fresh') {
+                        $this->assertSame([113, '375.00', 5, self::INVOICE, 'debit', 410, '375.00', 'credit'], $trace->credit);
+                    }
+                }
+            } catch (RuntimeException $error) {
+                $this->assertNotContains($case, ['fresh', 'unbilled', 'replay'], $case);
+                $this->assertCount($case === 'failure' ? 5 : 0, $trace->writes, $case);
+            }
+            $this->assertSame([], $trace->unexpected);
+            $this->assertSame(['accounting.journals.reverse', 'sales.returns.post', 'sales.returns.post', 'accounting.journals.reverse'], $trace->abilities);
+        }
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
     public function test_sales_return_posting_replays_and_blocks_over_return(): void
     {
         $doc = $this->approvedReturn(TradeOrderKind::Sales);
@@ -142,7 +178,7 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
         $container = new Container;
         $container->instance('config', new Repository(['business' => require dirname(__DIR__, 2).'/config/business.php']));
         Container::setInstance($container);
-        foreach (['sales_fresh', 'sales_final', 'split', 'unbilled', 'sales_replay', 'sales_over_return', 'missing', 'reversed', 'locked', 'backdated', 'prior_mismatch', 'changed_cost', 'write_failure', 'credit_failure', 'short_invoice'] as $mode) {
+        foreach (['sales_fresh', 'replacement', 'sales_final', 'split', 'unbilled', 'sales_replay', 'sales_over_return', 'missing', 'reversed', 'locked', 'backdated', 'prior_mismatch', 'changed_cost', 'write_failure', 'credit_failure', 'short_invoice'] as $mode) {
             [$service, $request, $trace] = $this->returnFixture($doc, $mode);
             $plan = null;
             try {
@@ -154,7 +190,7 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
 
             $this->assertSame(['sales.returns.post', 'sales.returns.post'], $trace->abilities);
             $this->assertSame([], $trace->unexpected);
-            if (in_array($mode, ['sales_fresh', 'sales_final'], true)) {
+            if (in_array($mode, ['sales_fresh', 'replacement', 'sales_final'], true)) {
                 $this->assertNotNull($plan);
                 $this->assertFalse($plan->replayed);
                 $this->assertSame([self::LINE_1 => $mode === 'sales_final' ? '0.000000' : '7.500000'], $plan->remainingReturnableByLine);
@@ -217,6 +253,12 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
             $this->assertSame($mode === 'create_replay', $result['replayed']);
             $this->assertSame([self::LINE_1 => '7.500000'], $result['remaining_returnable_by_line']);
         }
+
+        [$sales, $salesRequest] = $this->returnFixture($this->approvedReturn(TradeOrderKind::Sales), 'create_fresh');
+        $replacement = $sales->createReturnDraft($salesRequest, TradeOrderKind::Sales, self::RETURN_KEY, self::ORDER,
+            self::FULFILMENT, 3, '2026-12-11', 'Damaged cartons received.',
+            [['order_line_key' => self::LINE_1, 'quantity' => '2.500000', 'condition_note' => 'Torn box']]);
+        $this->assertSame([self::LINE_1 => '7.500000'], $replacement['remaining_returnable_by_line']);
 
         [$reviseService, $reviseRequest, $reviseTrace] = $this->returnFixture($doc, 'revise');
         $revised = $reviseService->reviseReturnDraft(
@@ -352,6 +394,68 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
             if ($readPdo) {
                 $trace->unexpected[] = 'read replica';
             }
+            if (str_starts_with($mode, 'undo_')) {
+                $cost = PostedJournalEntry::posting(110, self::LINE_1, 'sales_return_cogs', self::RETURN_KEY, '2026-12-11', 9, [
+                    ['account_id' => 102, 'amount_bdt' => '250.00', 'side' => 'debit'],
+                    ['account_id' => 510, 'amount_bdt' => '250.00', 'side' => 'credit'],
+                ]);
+                $note = PostedJournalEntry::posting(111, self::PRIOR_RETURN, 'customer_credit_note', self::RETURN_KEY, '2026-12-11', 9, [
+                    ['account_id' => 113, 'amount_bdt' => '375.00', 'side' => 'credit', 'customer_id' => 5, 'invoice_key' => self::INVOICE],
+                    ['account_id' => 410, 'amount_bdt' => '375.00', 'side' => 'debit'],
+                ]);
+                if (str_contains($sql, 'from "trade_return_postings" as "later"')) {
+                    return $mode === 'undo_later' ? [(object) ['id' => 114]] : [];
+                }
+                if (str_contains($sql, 'from "trade_return_postings"')) {
+                    return [(object) ['actor_id' => 9, 'return_hash' => $activeDoc->workflow->contentHash, 'return_version' => 3]];
+                }
+                if (str_contains($sql, 'from "journal_entries" as "used"')) {
+                    $this->assertContains(self::PRIOR_RETURN.':%', $bindings);
+
+                    return $mode === 'undo_spent' ? [(object) ['id' => 115]] : [];
+                }
+                if (str_contains($sql, 'from "journal_entries"')) {
+                    if (str_contains($sql, '"reverses_entry_id" =')) {
+                        if (! in_array($mode, ['undo_replay', 'undo_conflict', 'undo_partial'], true) || ($mode === 'undo_partial' && $bindings[0] === 111)) {
+                            return [];
+                        }
+                        $undo = $bindings[0] === 110 ? $cost->reverse(120, self::ORDER, '2026-12-18', 9, 'Wrong return.')
+                            : $note->reverse(121, self::FULFILMENT, '2026-12-18', 9, 'Wrong return.');
+
+                        return [(object) ['id' => $undo->entryId, 'entry_key' => $undo->entryKey, 'posting_date' => $undo->postingDate,
+                            'posted_by' => 9, 'reversal_reason' => $mode === 'undo_conflict' ? 'Other' : 'Wrong return.', 'request_hash' => $undo->fingerprint()]];
+                    }
+
+                    return array_map(static fn ($j) => (object) ['id' => $j->entryId, 'source_type' => $j->sourceType, 'source_id' => self::RETURN_KEY,
+                        'entry_key' => $j->entryKey, 'posted_by' => 9, 'posting_date' => $j->postingDate, 'balanced_total_bdt' => $j->balancedTotalBdt,
+                        'request_hash' => $mode === 'undo_tampered' ? 'bad' : $j->fingerprint()], $mode === 'undo_unbilled' ? [$cost] : [$cost, $note]);
+                }
+                if (str_contains($sql, 'from "journal_entry_lines"')) {
+                    return array_map(static fn (array $line): object => (object) $line, ($bindings[0] === 110 ? $cost : $note)->lines);
+                }
+                if (str_contains($sql, 'from "stock_ledger_entries"')) {
+                    if (str_contains($sql, '"on_hand_after"')) {
+                        return [(object) ['on_hand_after' => $mode === 'undo_short' ? '1.000000' : '4.000000']];
+                    }
+                    if (str_contains($sql, '"id" >')) {
+                        return $mode === 'undo_consumed' ? [(object) ['id' => 710]] : [];
+                    }
+                    $common = ['source_line' => self::LINE_1, 'quantity' => '2.500000', 'actor_id' => 9, 'warehouse_id' => 1, 'product_id' => 10];
+                    $rows = [(object) ($common + ['id' => 701, 'source_type' => 'sales_return', 'kind' => 'receipt', 'request_hash' => $postingFingerprint])];
+                    if ($mode === 'undo_replay') {
+                        $issue = new StockPostingRequest(StockMovementKind::Issue, 9, 10, 1, 'sales_return_reversal', self::RETURN_KEY, self::LINE_1, '2.500000');
+                        $rows[] = (object) ($common + ['id' => 702, 'source_type' => $issue->sourceType, 'kind' => 'issue', 'request_hash' => $issue->fingerprint()]);
+                    }
+
+                    return $rows;
+                }
+                if (str_contains($sql, 'insert into "journal_entries"')) {
+                    $trace->writes[] = $sql;
+                    $this->assertSame(['reversal', $bindings[4] === 'sales_return_cogs' ? 110 : 111, 'Wrong return.'], array_slice($bindings, 1, 3));
+
+                    return [(object) ['id' => $bindings[2] + 10]];
+                }
+            }
             if (str_contains($sql, 'insert into "stock_ledger_entries"') && str_contains($sql, 'returning "id"')) {
                 $trace->writes[] = $sql;
                 $trace->beforeAfter = [$bindings[11], $bindings[12]];
@@ -378,6 +482,8 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
                 return [(object) ['order_line_key' => self::LINE_1, 'quantity' => $mode === 'split' ? ($bindings[0] === self::INVOICE ? '1' : '9') : ($mode === 'short_invoice' ? '1' : '10'), 'product_id' => 10, 'unit_price_bdt' => '150.00']];
             }
             if (str_contains($sql, 'from "trade_return_postings" as "t"')) {
+                $this->assertStringContainsString('"undo"."id" is null', $sql);
+
                 return $mode === 'sales_final' ? [(object) ['source_line' => self::LINE_1, 'quantity' => '7.500000']] : [];
             }
             if (str_contains($sql, 'from "journal_entries"')) {
@@ -508,6 +614,11 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
             }
             if (str_contains($sql, 'from "trade_return_draft_lines"')) {
                 if (str_contains($sql, 'group by "item"."order_line_key"')) {
+                    if ($kind === TradeOrderKind::Sales) {
+                        $this->assertContains('sales_return_reversal', $bindings);
+                        $this->assertStringContainsString('not exists', $sql);
+                    }
+
                     return [];
                 }
 
@@ -529,10 +640,18 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
                         ...(in_array($mode, ['sales_final', 'prior_mismatch'], true) ? [
                             (object) ($base + ['id' => 700, 'kind' => 'receipt', 'source_type' => 'sales_return', 'source_id' => self::PRIOR_RETURN, 'quantity' => '7.500000']),
                         ] : []),
+                        ...($mode === 'replacement' ? [
+                            (object) ($base + ['id' => 698, 'kind' => 'receipt', 'source_type' => 'sales_return', 'source_id' => self::PRIOR_RETURN, 'quantity' => '10.000000']),
+                            (object) ($base + ['id' => 699, 'kind' => 'issue', 'source_type' => 'sales_return_reversal', 'source_id' => self::PRIOR_RETURN, 'quantity' => '10.000000']),
+                        ] : []),
                         (object) ($base + ['id' => 701, 'kind' => 'receipt', 'source_type' => 'sales_return', 'source_id' => self::RETURN_KEY, 'quantity' => '2.500000']),
                     ];
                 }
                 if (str_contains($sql, 'group by "sle"."source_line"')) {
+                    if ($mode === 'replacement') {
+                        $this->assertContains('sales_return_reversal', $bindings);
+                        $this->assertStringContainsString('"sle"."source_id" not in', $sql);
+                    }
                     if (in_array($mode, ['sales_final', 'prior_mismatch'], true)) {
                         return [(object) ['source_line' => self::LINE_1, 'returned_quantity' => '7.500000']];
                     }
@@ -548,7 +667,7 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
                 if (str_contains($sql, 'group by "product_id"')) {
                     $balance = match ($mode) {
                         'purchase_negative_stock' => '1.000000',
-                        'sales_fresh' => '5.000000',
+                        'sales_fresh', 'replacement' => '5.000000',
                         'sales_final', 'prior_mismatch' => '12.500000',
                         default => '10.000000',
                     };
@@ -564,7 +683,7 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
             if (str_contains($sql, 'from "trade_return_postings"')) {
                 if (str_contains($sql, 'select "return_key"') && str_contains($sql, '"fulfilment_key"')) {
                     $rows = [(object) ['return_key' => self::RETURN_KEY, 'fulfilment_key' => self::FULFILMENT]];
-                    if (in_array($mode, ['sales_final', 'prior_mismatch'], true)) {
+                    if (in_array($mode, ['sales_final', 'prior_mismatch', 'replacement'], true)) {
                         $rows[] = (object) ['return_key' => self::PRIOR_RETURN, 'fulfilment_key' => self::FULFILMENT];
                     }
 
@@ -613,7 +732,7 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
                     }
                     $trace->credit = [$bindings[0], $bindings[1], $bindings[3], $bindings[4], $bindings[7], $bindings[9], $bindings[10], $bindings[16]];
 
-                    return $mode !== 'credit_failure';
+                    return ! in_array($mode, ['credit_failure', 'undo_failure'], true);
                 }
                 $trace->journal = [$bindings[0], $bindings[1], $bindings[7], $bindings[9], $bindings[10], $bindings[16]];
 
@@ -625,8 +744,8 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
 
         $gate = $this->createMock(Gate::class);
         $request = $this->request();
-        $gate->expects($this->exactly(2))->method('forUser')->with($request->user('web'))->willReturnSelf();
-        $gate->expects($this->exactly(2))->method('authorize')->willReturnCallback(static function (string $ability) use ($trace): Response {
+        $gate->expects($this->exactly(str_starts_with($mode, 'undo_') ? 4 : 2))->method('forUser')->with($request->user('web'))->willReturnSelf();
+        $gate->expects($this->exactly(str_starts_with($mode, 'undo_') ? 4 : 2))->method('authorize')->willReturnCallback(static function (string $ability) use ($trace): Response {
             $trace->abilities[] = $ability;
 
             return Response::allow();
@@ -634,7 +753,12 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
 
         $policy = $this->createMock(StockPostingAuthorization::class);
 
-        return [new TradeReturnService($connection, $gate, $policy), $request, $trace];
+        $finance = $this->createMock(FinancialPostingAuthorization::class);
+        if ($mode === 'undo_closed') {
+            $finance->expects($this->once())->method('authorizeJournalReversal')->willThrowException(new DomainException('Closed period'));
+        }
+
+        return [new TradeReturnService($connection, $gate, $policy, $finance), $request, $trace];
     }
 
     /**

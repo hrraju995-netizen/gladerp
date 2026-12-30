@@ -23,6 +23,7 @@ final class TradeReturnService
         private Connection $connection,
         private Gate $gate,
         private ?StockPostingAuthorization $stockPostingAuthorization = null,
+        private ?FinancialPostingAuthorization $financialAuthorization = null,
     ) {}
 
     /**
@@ -399,6 +400,9 @@ final class TradeReturnService
                     })
                     ->where('trp.fulfilment_key', $return->fulfilmentKey)
                     ->where('trp.order_kind', $kind->value)
+                    ->when($kind === TradeOrderKind::Sales, fn ($query) => $query->whereNotIn('sle.source_id',
+                        $this->connection->table('stock_ledger_entries as cancelled')->select('cancelled.source_id')
+                            ->where('cancelled.source_type', SalesReturnReversal::STOCK)))
                     ->where('sle.source_type', $sourceType)
                     ->where('sle.kind', $movementKind->value)
                     ->groupBy('sle.source_line')
@@ -537,6 +541,31 @@ final class TradeReturnService
         );
     }
 
+    /** @return array{cogs_reversal_id:int,credit_note_reversal_id:?int,replayed:bool} */
+    public function reverseSalesReturn(Request $request, string $returnKey, string $key, string $reason): array
+    {
+        $this->requireUuid($returnKey, $key);
+        $this->authorizeGateOnly($request, 'accounting.journals.reverse');
+        if (! $this->stockPostingAuthorization || ! $this->financialAuthorization || ! SupplierPaymentDocument::validReturnReason($reason)) {
+            throw new DomainException('A valid reason and posting policies are required.');
+        }
+
+        return $this->inTransaction($request, 'sales.returns.post', 'Sales return reversal was not confirmed.',
+            function (int $actor) use ($request, $returnKey, $key, $reason): array {
+                $this->authorizeGateOnly($request, 'accounting.journals.reverse');
+                [$return] = $this->lockReturnDraftWithFulfilment($actor, TradeOrderKind::Sales, $returnKey);
+                $this->lockActiveProducts(array_column($return->lines, 'product_id'));
+                foreach ($return->lines as $line) {
+                    $this->stockPostingAuthorization->authorize($this->connection, new StockPostingRequest(
+                        StockMovementKind::Issue, $actor, $line['product_id'], $return->warehouseId,
+                        SalesReturnReversal::STOCK, $returnKey, $line['order_line_key'], $line['quantity'],
+                    ));
+                }
+
+                return (new SalesReturnReversal($this->connection, $this->financialAuthorization))->post($return, $actor, $key, trim($reason));
+            });
+    }
+
     /**
      * Fulfilment-scoped Purchase Return or Sales Return reconciliation report.
      *
@@ -581,6 +610,9 @@ final class TradeReturnService
                     })
                     ->where('trp.fulfilment_key', $fulfilmentKey)
                     ->where('trp.order_kind', $kind->value)
+                    ->when($kind === TradeOrderKind::Sales, fn ($query) => $query->whereNotIn('sle.source_id',
+                        $this->connection->table('stock_ledger_entries as cancelled')->select('cancelled.source_id')
+                            ->where('cancelled.source_type', SalesReturnReversal::STOCK)))
                     ->where('sle.source_type', $sourceType)
                     ->where('sle.kind', $movementKind->value)
                     ->orderBy('sle.id')
@@ -602,6 +634,14 @@ final class TradeReturnService
                 return [
                     'order_key' => $orderKey,
                     'fulfilment_key' => $fulfilmentKey,
+                    'reversals' => $kind === TradeOrderKind::Sales
+                        ? $this->connection->table('trade_return_postings as t')->useWritePdo()
+                            ->join('journal_entries as r', fn ($join) => $join->whereRaw('t.return_key::text = r.source_id'))
+                            ->where('t.fulfilment_key', $fulfilmentKey)->where('t.order_key', $orderKey)
+                            ->where('t.warehouse_id', $warehouseId)->where('t.order_kind', 'sales')
+                            ->where('r.kind', 'reversal')->where('r.source_type', SalesDeliveryCogs::RETURN_SOURCE)
+                            ->orderByDesc('r.id')->get(['t.return_key', 'r.id', 'r.posting_date', 'r.reversal_reason'])->all()
+                        : [],
                     'warehouse' => $warehouse,
                     'party' => $party,
                     ...TradeReturnReport::fulfilmentReturnSummary(
@@ -778,6 +818,10 @@ final class TradeReturnService
             ->join('trade_return_drafts as tr', 'tr.return_key', '=', 'item.return_key')
             ->where('tr.fulfilment_key', $fulfilmentKey)
             ->where('tr.order_kind', $kind->value)
+            ->when($kind === TradeOrderKind::Sales, fn ($query) => $query->whereNotExists(
+                fn ($cancelled) => $cancelled->selectRaw('1')->from('stock_ledger_entries as undo')
+                    ->where('undo.source_type', SalesReturnReversal::STOCK)->whereRaw('undo.source_id = tr.return_key::text')
+            ))
             ->when(
                 $excludingReturnKey !== null,
                 fn ($query) => $query->where('tr.return_key', '<>', $excludingReturnKey),

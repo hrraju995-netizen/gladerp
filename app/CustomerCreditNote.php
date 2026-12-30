@@ -9,6 +9,7 @@ use Brick\Math\RoundingMode;
 use DateTimeInterface;
 use DomainException;
 use Illuminate\Database\Connection;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Str;
 
 /** The immutable journal is the credit note, keyed by the approved sales return. */
@@ -30,7 +31,12 @@ final class CustomerCreditNote
 
         return $this->connection->table('journal_entry_lines as cn')->useWritePdo()
             ->join('journal_entries as note', 'note.id', '=', 'cn.journal_entry_id')
-            ->leftJoin('journal_entries as reversal', 'reversal.reverses_entry_id', '=', 'note.id')
+            ->leftJoin('journal_entries as reversal', static function (JoinClause $join) use ($through): void {
+                $join->on('reversal.reverses_entry_id', '=', 'note.id');
+                if ($through !== null) {
+                    $join->where('reversal.posting_date', '<=', $through);
+                }
+            })
             ->where('note.source_type', self::SOURCE)->where('note.kind', 'posting')->whereNull('reversal.id')
             ->when($through !== null, fn ($query) => $query->where('note.posting_date', '<=', $through))
             ->where('cn.side', 'credit')->whereIn('cn.invoice_key', $keys)
@@ -68,6 +74,7 @@ final class CustomerCreditNote
             ->join('stock_ledger_entries as s', function ($join): void {
                 $join->whereRaw('t.return_key::text = s.source_id');
             })->join('journal_entries as j', 'j.source_id', '=', 's.source_id')
+            ->leftJoin('journal_entries as undo', 'undo.reverses_entry_id', '=', 'j.id')->whereNull('undo.id')
             ->where('t.fulfilment_key', $return->fulfilmentKey)->where('t.order_kind', 'sales')
             ->where('s.source_type', 'sales_return')->where('j.source_type', self::SOURCE)->where('j.kind', 'posting')
             ->groupBy('s.source_line')->selectRaw('s.source_line, SUM(s.quantity) AS quantity')->get();

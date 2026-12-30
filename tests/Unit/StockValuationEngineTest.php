@@ -31,6 +31,14 @@ class StockValuationEngineTest extends TestCase
             $report = StockValuationEngine::evaluate($products, $entries, [1 => '0.333333'], $method, 1, [3 => 2, 4 => 2, 5 => 2]);
             $this->assertSame(['1.00', '1.00', '0.33', '0.34', '0.33'], array_column($report['valued_movements'], 'movement_value_bdt'));
             $this->assertSame('1.00', $report['sales_return_cost_reversal_bdt']);
+            $undo = ['id' => 6, 'source_type' => 'sales_return_reversal', 'kind' => 'issue'] + $entries[4];
+            $corrected = StockValuationEngine::evaluate($products, [...$entries, $undo], [1 => '0.333333'], $method, 1, [3 => 2, 4 => 2, 5 => 2]);
+            $this->assertSame('0.67', $corrected['closing_on_hand_value_bdt']);
+            $this->assertSame('0.33', $corrected['net_cogs_bdt']);
+            $replacement = ['id' => 7, 'source_id' => 'replacement'] + $entries[4];
+            $again = StockValuationEngine::evaluate($products, [...$entries, $undo, $replacement], [1 => '0.333333'], $method, 1, [3 => 2, 4 => 2, 5 => 2, 7 => 2]);
+            $this->assertSame('1.00', $again['closing_on_hand_value_bdt']);
+            $this->assertSame('0.00', $again['net_cogs_bdt']);
         }
     }
 

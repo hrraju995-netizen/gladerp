@@ -549,8 +549,8 @@ final class SupplierSettlementService
                     throw new DomainException('Reversal date cannot precede the original posting date.');
                 }
 
-                if ($originalRow->source_type === CustomerCreditNote::SOURCE) {
-                    throw new DomainException('Credit notes require a linked correction.');
+                if (in_array($originalRow->source_type, [CustomerCreditNote::SOURCE, SalesDeliveryCogs::RETURN_SOURCE, 'sales_delivery_cogs'], true)) {
+                    throw new DomainException('Sales cost and credit journals require a linked correction.');
                 }
                 $creditLines = null;
                 $linkedKey = $applicationKey ?? $refundKey;

@@ -17,6 +17,9 @@ final class StockPostingService
     /** @return array{id: string, replayed: bool} */
     public function post(StockPostingRequest $request): array
     {
+        if (in_array($request->sourceType, ['sales_return', SalesReturnReversal::STOCK], true)) {
+            throw new DomainException('Sales returns require atomic document posting.');
+        }
         if ($request->sourceType === 'goods_receipt') {
             throw new DomainException('Goods Receipts require atomic document posting.');
         }

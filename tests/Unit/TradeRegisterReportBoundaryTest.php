@@ -186,6 +186,9 @@ class TradeRegisterReportBoundaryTest extends TestCase
                 return [(object) ['invoice_key' => self::INV_1, 'refunded' => '100.00']];
             }
             if (str_contains($sql, 'from "journal_entry_lines" as "cn"')) {
+                $this->assertStringContainsString('"reversal"."posting_date" <= ?', $sql);
+                $this->assertSame('2026-12-31', $bindings[0]);
+
                 return [(object) ['invoice_key' => self::INV_1, 'credited' => '900.00']];
             }
             if (str_contains($sql, 'from "journal_entries"')) {

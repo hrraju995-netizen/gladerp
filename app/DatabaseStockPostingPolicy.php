@@ -73,6 +73,9 @@ final class DatabaseStockPostingPolicy implements StockPostingAuthorization
                 ->where('destination_warehouse_id', $request->warehouseId)
                 ->where('state', OrderApprovalState::Approved->value)
                 ->exists(),
+            SalesReturnReversal::STOCK => $request->kind === StockMovementKind::Issue && $connection->table('trade_return_postings')->useWritePdo()
+                ->where('return_key', $request->sourceId)->where('order_kind', 'sales')
+                ->where('warehouse_id', $request->warehouseId)->exists(),
             'purchase_return', 'sales_return' => $connection->table('trade_return_drafts')->useWritePdo()
                 ->where('return_key', $request->sourceId)
                 ->where('warehouse_id', $request->warehouseId)

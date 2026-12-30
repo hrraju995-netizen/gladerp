@@ -67,6 +67,7 @@ final class StockValuationEngine
 
         /** @var array<int, array{qty: StockQuantity, value: BigDecimal, unit_cost: string, returned: StockQuantity, reversed: BigDecimal}> $valuedDeliveryIssues */
         $valuedDeliveryIssues = [];
+        $returnLayers = [];
 
         /** @var list<int> $uncostedEntryIds */
         $uncostedEntryIds = [];
@@ -133,6 +134,7 @@ final class StockValuationEngine
                         $movementCost = $cumulative->minus($issue['reversed']);
                         $valuedDeliveryIssues[$issueId]['returned'] = $returned;
                         $valuedDeliveryIssues[$issueId]['reversed'] = $cumulative;
+                        $returnLayers[$entry['source_id']][$entry['source_line']] = [$id, $issueId, $movementCost, $qty, $warehouseId, $productId];
                     }
                     $effectiveUnitCost = $unitCost;
 
@@ -147,6 +149,31 @@ final class StockValuationEngine
 
                     if ($entry['source_type'] === 'sales_return' && $isScopeWarehouse) {
                         $salesReturnReversal = $salesReturnReversal->plus($movementCost);
+                    }
+                }
+            } elseif ($entry['source_type'] === SalesReturnReversal::STOCK) {
+                $reference = $returnLayers[$entry['source_id']][$entry['source_line']] ?? null;
+                $bucket['qty'] = $bucket['qty']->minus($qty);
+                if ($reference === null && isset($incompleteBuckets[$warehouseId][$productId])) {
+                    $uncostedEntryIds[] = $id;
+                } else {
+                    if (! $reference || $kind !== StockMovementKind::Issue || $reference[3]->decimal() !== $qty->decimal()
+                        || $reference[4] !== $warehouseId || $reference[5] !== $productId) {
+                        throw new DomainException('Return reversal does not match the original receipt.');
+                    }
+                    [$receiptId, $issueId, $movementCost] = $reference;
+                    $index = array_search($receiptId, array_column($bucket['layers'], 'source_entry_id'), true);
+                    if ($index === false || $bucket['layers'][$index]['remaining_qty']->decimal() !== $qty->decimal()) {
+                        throw new DomainException('Returned stock has already been consumed.');
+                    }
+                    array_splice($bucket['layers'], $index, 1);
+                    unset($returnLayers[$entry['source_id']][$entry['source_line']]);
+                    $bucket['pool_value'] = $bucket['pool_value']->minus($movementCost);
+                    $effectiveUnitCost = self::divideMoneyPerUnit($movementCost, $qty);
+                    $valuedDeliveryIssues[$issueId]['returned'] = $valuedDeliveryIssues[$issueId]['returned']->minus($qty);
+                    $valuedDeliveryIssues[$issueId]['reversed'] = $valuedDeliveryIssues[$issueId]['reversed']->minus($movementCost);
+                    if ($isScopeWarehouse) {
+                        $salesReturnReversal = $salesReturnReversal->minus($movementCost);
                     }
                 }
             } elseif ($kind === StockMovementKind::TransferReceipt) {

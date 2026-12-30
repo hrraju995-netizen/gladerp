@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Http\AuthenticationJsonResponse;
+use Illuminate\Support\Facades\Gate;
 use Tests\TestCase;
 
 /** Controlled Blade rendering and inactive-route checks only; no database or HTTP server. */
@@ -22,6 +24,7 @@ class TradeReturnPresentationTest extends TestCase
             'sales.returns.update',
             'sales.returns.review',
             'sales.returns.post',
+            'sales.returns.reverse',
         ] as $routeName) {
             $this->assertNull($routes->getByName($routeName));
         }
@@ -66,7 +69,15 @@ class TradeReturnPresentationTest extends TestCase
         $this->assertStringContainsString('partially_returned', $purchaseHtml);
         $this->assertStringContainsString('deferred until Q21 accounting rules are explicitly approved', $purchaseHtml);
 
-        $salesHtml = view('preview.trade-return-summary', [
+        require base_path('routes/trade-returns.php');
+        app('router')->getRoutes()->refreshNameLookups();
+        $middleware = app('router')->getRoutes()->getByName('sales.returns.reverse')->middleware();
+        $this->assertNotContains(AuthenticationJsonResponse::class, $middleware);
+        foreach (['web', 'auth:web', 'account.active', 'auth.mfa'] as $guard) {
+            $this->assertContains($guard, $middleware);
+        }
+        $salesData = [
+            'reversals' => [(object) ['posting_date' => '2026-12-15', 'return_key' => $lineKey, 'id' => 123, 'reversal_reason' => 'Wrong <item>']],
             'order_kind' => 'sales',
             'order_key' => $orderKey,
             'fulfilment_key' => $fulfilmentKey,
@@ -93,7 +104,19 @@ class TradeReturnPresentationTest extends TestCase
                     'recorded_at' => '2026-12-12T10:00:00Z',
                 ]],
             ]],
-        ])->render();
+        ];
+        $salesHtml = view('preview.trade-return-summary', $salesData)->render();
+        $this->assertStringNotContainsString('Confirm full reversal', $salesHtml);
+        $this->assertStringContainsString('COGS journal #123', $salesHtml);
+        $this->assertStringContainsString('Wrong &lt;item&gt;', $salesHtml);
+        Gate::define('sales.returns.post', static fn (?object $user = null): bool => true);
+        $this->assertStringNotContainsString('Confirm full reversal', view('preview.trade-return-summary', $salesData)->render());
+        Gate::define('accounting.journals.reverse', static fn (?object $user = null): bool => true);
+        $form = view('preview.trade-return-summary', $salesData)->render();
+        $this->assertStringContainsString(route('sales.returns.reverse', [$returnKey]), $form);
+        $this->assertStringContainsString('name="reversal_key"', $form);
+        $this->assertStringContainsString('name="reason" required', $form);
+        $this->assertStringContainsString('name="_token"', $form);
 
         $this->assertStringContainsString('Sales Return Summary · WH-DHAKA — Dhaka Central', $salesHtml);
         $this->assertStringContainsString('CUS-001 — Padma Store', $salesHtml);

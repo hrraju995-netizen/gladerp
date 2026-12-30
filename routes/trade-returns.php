@@ -4,7 +4,7 @@ use App\Http\AuthenticationJsonResponse;
 use App\Http\TradeReturnController;
 use Illuminate\Support\Facades\Route;
 
-/** Inactive: not loaded by bootstrap or providers; no posting permissions are granted. */
+/** Browser reports and corrections share the authenticated ERP session. */
 Route::middleware(['web', 'auth:web', 'account.active', 'auth.mfa'])
     ->group(function (): void {
         Route::get('purchase/orders/{order}/receipts/{receipt}/returns', [TradeReturnController::class, 'purchaseReport'])
@@ -16,6 +16,9 @@ Route::middleware(['web', 'auth:web', 'account.active', 'auth.mfa'])
             ->whereUuid('order')
             ->whereUuid('delivery')
             ->name('sales.returns.report');
+
+        Route::post('sales/returns/{return}/reverse', [TradeReturnController::class, 'reverseSalesReturn'])
+            ->whereUuid('return')->name('sales.returns.reverse');
     });
 
 Route::middleware([AuthenticationJsonResponse::class, 'web', 'auth:web', 'account.active', 'auth.mfa'])

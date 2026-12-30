@@ -186,6 +186,7 @@ final class GeneralLedgerReport
         $totalCredited = BigDecimal::of('0.00');
         $totalRefunded = BigDecimal::of('0.00');
         $creditNotes = [];
+        $noteKeys = [];
         $activeRefunds = [];
         $activeApplications = [];
         $postedInvoices = [];
@@ -232,7 +233,10 @@ final class GeneralLedgerReport
                     $delta = $line['side'] === 'credit' ? $amount : $amount->negated();
                     $invoiceTotals[$invoiceKey]['credited'] = $invoiceTotals[$invoiceKey]['credited']->plus($delta);
                     $totalCredited = $totalCredited->plus($delta);
-                    $note = $entry->entryKey;
+                    if ($entry->kind === 'posting') {
+                        $noteKeys[$entry->entryId] = $entry->entryKey;
+                    }
+                    $note = $noteKeys[$entry->reversesEntryId ?? $entry->entryId] ?? throw new DomainException('Missing original credit note.');
                     $creditNotes[$invoiceKey][$note] = ($creditNotes[$invoiceKey][$note] ?? BigDecimal::zero())->plus($delta);
                 } elseif ($entry->sourceType === CustomerCreditApplication::SOURCE) {
                     if ($entry->kind === 'posting') {
@@ -283,7 +287,7 @@ final class GeneralLedgerReport
                     'debit_bdt' => $line['side'] === 'debit' ? $line['amount_bdt'] : '0.00',
                     'credit_bdt' => $line['side'] === 'credit' ? $line['amount_bdt'] : '0.00',
                     'running_receivable_bdt' => (string) $runningReceivable,
-                    ...(in_array($entry->sourceType, [CustomerCreditRefund::SOURCE, CustomerCreditApplication::SOURCE], true) ? ['reversal_reason' => $entry->reversalReason] : []),
+                    ...(in_array($entry->sourceType, [CustomerCreditRefund::SOURCE, CustomerCreditApplication::SOURCE, CustomerCreditNote::SOURCE], true) ? ['reversal_reason' => $entry->reversalReason] : []),
                 ];
             }
         }

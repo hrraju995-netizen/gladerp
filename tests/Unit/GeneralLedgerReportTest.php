@@ -529,6 +529,13 @@ class GeneralLedgerReportTest extends TestCase
         $this->assertSame('-150.00', GeneralLedgerReport::customerReceivableAging('2026-12-31', $accounts, [...$entries, $credit])['total_outstanding_bdt']);
 
         $this->assertSame('150.00', $credited['refund_options'][0]['available_bdt']);
+        $cancelled = [...$entries, $credit, $credit->reverse(5, '60000000-0000-4000-8000-000000000015', '2026-12-15', 9, 'Wrong return')];
+        $restoredInvoice = GeneralLedgerReport::customerStatement(7, $accounts, $cancelled);
+        $this->assertSame('0.00', $restoredInvoice['total_credited_bdt']);
+        $this->assertSame([], $restoredInvoice['refund_options']);
+        $this->assertSame('750.00', $restoredInvoice['closing_receivable_bdt']);
+        $this->assertSame('-150.00', GeneralLedgerReport::customerReceivableAging('2026-12-14', $accounts, $cancelled)['total_outstanding_bdt']);
+        $this->assertSame('750.00', GeneralLedgerReport::customerReceivableAging('2026-12-15', $accounts, $cancelled)['total_outstanding_bdt']);
         $refundKey = '60000000-0000-4000-8000-000000000005';
         $refund = PostedJournalEntry::posting(5, $refundKey, 'customer_credit_refund', $credit->entryKey.':'.$refundKey, '2026-12-14', 9, [
             ['account_id' => 104, 'side' => 'debit', 'amount_bdt' => '150.00', 'customer_id' => 7, 'invoice_key' => $invoiceMain],

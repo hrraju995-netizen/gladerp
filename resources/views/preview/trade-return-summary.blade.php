@@ -55,6 +55,39 @@
         </table>
     </div>
 
-    <p class="section-note">Financial debit/credit notes, price/tax reversals, and cash/bank refunds are deferred until Q21 accounting rules are explicitly approved.</p>
+    @if($order_kind === 'purchase')
+        <p class="section-note">Financial debit/credit notes, price/tax reversals, and cash/bank refunds are deferred until Q21 accounting rules are explicitly approved.</p>
+    @else
+        @if(!empty($reversals))
+            <h3>Reversed returns</h3>
+            @foreach($reversals as $reversal)
+                <p>{{ $reversal->posting_date }} · <code>{{ $reversal->return_key }}</code> · COGS journal #{{ $reversal->id }} · {{ $reversal->reversal_reason }}</p>
+            @endforeach
+        @endif
+        @if(session('return_status'))
+            <p role="status">{{ session('return_status') }}</p>
+        @endif
+        @if(isset($errors) && $errors->any())
+            <p role="alert">{{ $errors->first() }}</p>
+        @endif
+        @if(\Illuminate\Support\Facades\Route::has('sales.returns.reverse'))
+            @can('sales.returns.post')
+                @can('accounting.journals.reverse')
+                    @foreach(collect($lines)->pluck('return_entries')->flatten(1)->pluck('return_key')->unique() as $returnKey)
+                        <details>
+                            <summary>Reverse sales return <code>{{ $returnKey }}</code></summary>
+                            <p>This removes all returned quantities from stock, restores COGS and reverses any customer credit note. Reverse later returns and any related refunds or credit applications first.</p>
+                            <form method="post" action="{{ route('sales.returns.reverse', ['return' => $returnKey]) }}">
+                                @csrf
+                                <input type="hidden" name="reversal_key" value="{{ session('return_retry.return') === $returnKey ? session('return_retry.key') : \Illuminate\Support\Str::uuid() }}">
+                                <label>Reason for correction <input name="reason" required maxlength="1000"></label>
+                                <button type="submit">Confirm full reversal</button>
+                            </form>
+                        </details>
+                    @endforeach
+                @endcan
+            @endcan
+        @endif
+    @endif
 </section>
 @endsection

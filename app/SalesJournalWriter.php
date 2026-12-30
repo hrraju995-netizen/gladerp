@@ -20,6 +20,10 @@ final class SalesJournalWriter
         $entryId = $this->connection->table('journal_entries')->insertGetId([
             'entry_key' => $journal->entryKey,
             'kind' => $journal->kind,
+            ...($journal->kind === 'reversal' ? [
+                'reverses_entry_id' => $journal->reversesEntryId,
+                'reversal_reason' => $journal->reversalReason,
+            ] : []),
             'source_type' => $journal->sourceType,
             'source_id' => $journal->sourceId,
             'posting_date' => $journal->postingDate,
