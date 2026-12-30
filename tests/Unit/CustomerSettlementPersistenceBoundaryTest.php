@@ -339,6 +339,38 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
 
     #[RunInSeparateProcess]
     #[PreserveGlobalState(false)]
+    public function test_application_correction_restores_both_invoices_once_and_protects_dependent_transactions(): void
+    {
+        Carbon::setTestNow('2026-12-15 12:00:00');
+        foreach (['fresh', 'replay', 'conflict', 'missing_key', 'wrong_key', 'tampered', 'wrong_customer', 'unassigned', 'missing_note', 'locked', 'spent', 'paid_out', 'failure'] as $case) {
+            [$service, $request, $trace] = $this->reverseFixture('refund_'.$case, true);
+            $key = match ($case) {
+                'missing_key' => null,
+                'wrong_key' => self::ORDER,
+                default => self::RECEIPT,
+            };
+            try {
+                $result = $service->reversePostedJournalEntry($request, 302, self::ENTRY, '2026-12-12', 'Wrong invoice.', null, $key);
+                $this->assertContains($case, ['fresh', 'replay']);
+                $this->assertSame($case === 'replay', $result['replayed']);
+                $this->assertSame([self::ORDER, self::INVOICE], $trace->locks);
+                $this->assertCount($case === 'replay' ? 0 : 2, $trace->writes);
+                if ($case === 'fresh') {
+                    $this->assertSame(['reversal', 302, 'Wrong invoice.', 'customer_credit_application', self::DELIVERY.':'.self::RECEIPT], $trace->header);
+                    $this->assertSame([104, '250.00', 7, self::INVOICE, 'credit', 104, '250.00', 'debit'], $trace->lines);
+                    $this->assertSame([7, self::ORDER], $trace->target);
+                }
+            } catch (RuntimeException $error) {
+                $this->assertNotContains($case, ['fresh', 'replay'], $case.' '.$error->getPrevious()?->getMessage());
+                $this->assertStringContainsString('not confirmed', $error->getMessage());
+                $this->assertCount($case === 'failure' ? 2 : 0, $trace->writes);
+            }
+            $this->assertSame([], $trace->unexpected);
+        }
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
     public function test_refund_correction_is_linked_balanced_scoped_and_idempotent(): void
     {
         Carbon::setTestNow('2026-12-15 12:00:00');
@@ -865,7 +897,7 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
     }
 
     /** @return array{SupplierSettlementService, Request, \stdClass} */
-    private function reverseFixture(string $mode): array
+    private function reverseFixture(string $mode, bool $application = false): array
     {
         $trace = (object) ['writes' => [], 'abilities' => [], 'unexpected' => []];
         $connection = $this->createMock(Connection::class);
@@ -881,7 +913,7 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
             static fn (string $table): Builder => (new Builder($connection, new PostgresGrammar($connection), new PostgresProcessor))->from($table),
         );
 
-        $selectCallback = function (string $sql, array $bindings, bool $readPdo = false) use ($mode, $trace): array {
+        $selectCallback = function (string $sql, array $bindings, bool $readPdo = false) use ($mode, $trace, $application): array {
             if ($readPdo) {
                 $trace->unexpected[] = 'read replica';
             }
@@ -899,9 +931,14 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
                 return [(object) $this->account()];
             }
             if (str_contains($sql, 'from "warehouse_assignments"')) {
-                return $mode === 'refund_unassigned' ? [] : [(object) ['warehouse_id' => 2]];
+                return $mode === 'refund_unassigned' && (! $application || $bindings[1] === 3) ? [] : [(object) ['warehouse_id' => $bindings[1]]];
             }
             if (str_contains($sql, 'from "sales_invoice_postings"')) {
+                $trace->locks[] = $bindings[0];
+                if ($application && $bindings[0] === self::ORDER) {
+                    return [(object) ['customer_id' => 7, 'warehouse_id' => 3, 'receivable_account_id' => 104, 'journal_entry_id' => 299]];
+                }
+
                 return [(object) ['customer_id' => $mode === 'refund_wrong_customer' ? 8 : 7, 'warehouse_id' => 2,
                     'receivable_account_id' => 104, 'journal_entry_id' => 301, 'receivable_bdt' => '1000.00', 'invoice_key' => self::INVOICE]];
             }
@@ -914,9 +951,16 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
                 return [(object) ['invoice_key' => self::INVOICE, 'warehouse_id' => 2]];
             }
             if (str_starts_with($mode, 'refund_')) {
-                $refund = PostedJournalEntry::posting(302, self::RECEIPT, 'customer_credit_refund', self::DELIVERY.':'.self::RECEIPT, '2026-12-11', 9, [
+                if ($application && str_contains($sql, 'from "journal_entry_lines" as "transfer"')) {
+                    return [(object) ['invoice_key' => self::ORDER, 'movement' => $mode === 'refund_spent' ? '-200.00' : '-250.00']];
+                }
+                if ($application && str_contains($sql, 'from "journal_entry_lines" as "rf"')) {
+                    return $mode === 'refund_paid_out' ? [(object) ['invoice_key' => self::ORDER, 'refunded' => '10.00']] : [];
+                }
+                $refund = PostedJournalEntry::posting(302, self::RECEIPT, $application ? 'customer_credit_application' : 'customer_credit_refund', self::DELIVERY.':'.self::RECEIPT, '2026-12-11', 9, [
                     ['account_id' => 104, 'side' => 'debit', 'amount_bdt' => '250.00', 'customer_id' => 7, 'invoice_key' => self::INVOICE],
-                    ['account_id' => $mode === 'refund_cash' ? 101 : 102, 'side' => 'credit', 'amount_bdt' => '250.00'],
+                    $application ? ['account_id' => 104, 'side' => 'credit', 'amount_bdt' => '250.00', 'customer_id' => 7, 'invoice_key' => self::ORDER]
+                        : ['account_id' => $mode === 'refund_cash' ? 101 : 102, 'side' => 'credit', 'amount_bdt' => '250.00'],
                 ]);
                 if (str_contains($sql, 'from "journal_entry_lines"')) {
                     return array_map(static fn (array $line): object => (object) $line, $refund->lines);
@@ -930,7 +974,7 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
                 if (str_contains($sql, '"reverses_entry_id" = ?')) {
                     return in_array($mode, ['refund_replay', 'refund_conflict'], true)
                         ? [(object) ['id' => 303, 'entry_key' => self::ENTRY, 'posting_date' => '2026-12-12',
-                            'reversal_reason' => $mode === 'refund_conflict' ? 'Other reason' : 'Incorrect refund.', 'balanced_total_bdt' => '250.00']]
+                            'reversal_reason' => $mode === 'refund_conflict' ? 'Other reason' : ($application ? 'Wrong invoice.' : 'Incorrect refund.'), 'balanced_total_bdt' => '250.00']]
                         : [];
                 }
                 if (str_contains($sql, 'from "journal_entries"')) {
@@ -984,6 +1028,8 @@ class CustomerSettlementPersistenceBoundaryTest extends TestCase
         $connection->method('insert')->willReturnCallback(static function (string $sql, array $bindings) use ($trace, $mode): bool {
             $trace->writes[] = $sql;
             $trace->lines = [$bindings[0], $bindings[1], $bindings[3], $bindings[4], $bindings[7], $bindings[9], $bindings[10], $bindings[16]];
+
+            $trace->target = [$bindings[12], $bindings[13]];
 
             return $mode !== 'refund_failure';
         });

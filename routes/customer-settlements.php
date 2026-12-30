@@ -18,6 +18,9 @@ Route::middleware(['web', 'auth:web', 'account.active', 'auth.mfa'])
         Route::post('sales/invoices/{invoice}/credit-notes/{note}/refunds', [CustomerSettlementController::class, 'refundCreditNote'])
             ->whereUuid('invoice')->whereUuid('note')->name('sales.credit-notes.refund');
 
+        Route::post('accounting/credit-applications/{entry}/{application}/reverse', [SupplierSettlementController::class, 'reverseCreditApplication'])
+            ->whereNumber('entry')->whereUuid('application')->name('sales.credit-notes.applications.reverse');
+
         Route::post('accounting/customer-refunds/{entry}/{refund}/reverse', [SupplierSettlementController::class, 'reverseJournalEntry'])
             ->whereNumber('entry')->whereUuid('refund')->name('sales.credit-notes.refunds.reverse');
 

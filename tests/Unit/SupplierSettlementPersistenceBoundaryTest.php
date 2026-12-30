@@ -323,6 +323,7 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
             ['reviewPaymentDraft', 'purchase.payments.approve', ['invalid-payment', 'approve']],
             ['postPayment', 'purchase.payments.post', ['invalid-payment']],
             ['reverseJournalEntry', 'accounting.journals.reverse', ['invalid-entry']],
+            ['reverseCreditApplication', 'accounting.journals.reverse', ['invalid-entry', 'invalid-application']],
         ] as [$method, $ability, $arguments]) {
             $gate = $this->createMock(Gate::class);
             $gate->expects($this->once())->method('authorize')->with($ability)

@@ -524,6 +524,7 @@ final class SupplierSettlementService
         string $reversalDate,
         string $reason,
         ?string $refundKey = null,
+        ?string $applicationKey = null,
     ): array {
         $this->requireUuid($reversalEntryKey);
         $normalizedDate = SupplierPaymentDocument::validateCalendarDate($reversalDate);
@@ -537,7 +538,7 @@ final class SupplierSettlementService
             $request,
             'accounting.journals.reverse',
             'Journal reversal was not confirmed. Check the original entry before retrying.',
-            function (int $actor) use ($journalEntryId, $reversalEntryKey, $normalizedDate, $trimmedReason, $refundKey): array {
+            function (int $actor) use ($journalEntryId, $reversalEntryKey, $normalizedDate, $trimmedReason, $refundKey, $applicationKey): array {
                 $this->assertPostingDateOpen($normalizedDate);
                 $originalRow = $this->connection->table('journal_entries')->useWritePdo()
                     ->where('id', $journalEntryId)->lockForUpdate()->first();
@@ -548,17 +549,20 @@ final class SupplierSettlementService
                     throw new DomainException('Reversal date cannot precede the original posting date.');
                 }
 
-                if (in_array($originalRow->source_type, [CustomerCreditNote::SOURCE, CustomerCreditApplication::SOURCE], true)) {
+                if ($originalRow->source_type === CustomerCreditNote::SOURCE) {
                     throw new DomainException('Credit notes require a linked correction.');
                 }
-                $refundLines = null;
-                if ($refundKey !== null || $originalRow->source_type === CustomerCreditRefund::SOURCE) {
-                    if ($refundKey === null || $originalRow->source_type !== CustomerCreditRefund::SOURCE
-                        || $originalRow->entry_key !== $refundKey || $normalizedDate > now('Asia/Dhaka')->format('Y-m-d')) {
-                        throw new DomainException('Use the matching customer refund to record its reversal.');
+                $creditLines = null;
+                $linkedKey = $applicationKey ?? $refundKey;
+                $isApplication = $originalRow->source_type === CustomerCreditApplication::SOURCE;
+                if ($linkedKey !== null || $isApplication || $originalRow->source_type === CustomerCreditRefund::SOURCE) {
+                    if ($linkedKey === null || ($applicationKey !== null && $refundKey !== null)
+                        || $originalRow->source_type !== ($applicationKey !== null ? CustomerCreditApplication::SOURCE : CustomerCreditRefund::SOURCE)
+                        || $originalRow->entry_key !== $linkedKey || $normalizedDate > now('Asia/Dhaka')->format('Y-m-d')) {
+                        throw new DomainException('Use the matching credit transaction to record its reversal.');
                     }
-                    $refundLines = $this->loadEntryLines($journalEntryId);
-                    $this->lockRefundScope($originalRow, $refundLines, $actor);
+                    $creditLines = $this->loadEntryLines($journalEntryId);
+                    $this->lockCustomerCreditScope($originalRow, $creditLines, $actor);
                 }
                 if ($originalRow->source_type === 'supplier_bill') {
                     $billPosting = $this->connection->table('supplier_bill_postings')->useWritePdo()
@@ -643,7 +647,10 @@ final class SupplierSettlementService
                     throw new DomainException('Reverse active Customer Receipts before reversing the posted Sales Invoice.');
                 }
 
-                $originalLines = $refundLines ?? $this->loadEntryLines($journalEntryId);
+                if ($isApplication) {
+                    $this->assertApplicationCanBeRestored($creditLines[1]['invoice_key'], $creditLines[1]['amount_bdt']);
+                }
+                $originalLines = $creditLines ?? $this->loadEntryLines($journalEntryId);
                 $originalEntry = PostedJournalEntry::restore(
                     $journalEntryId,
                     $originalRow->entry_key,
@@ -1195,30 +1202,42 @@ final class SupplierSettlementService
     }
 
     /** @param list<array<string,mixed>> $lines */
-    private function lockRefundScope(object $refund, array $lines, int $actor): void
+    private function lockCustomerCreditScope(object $entry, array $lines, int $actor): void
     {
-        $noteKey = explode(':', $refund->source_id, 2)[0];
-        $this->requireUuid($noteKey, $refund->entry_key);
-        if ($refund->source_id !== $noteKey.':'.$refund->entry_key || count($lines) !== 2
+        $noteKey = explode(':', $entry->source_id, 2)[0];
+        $this->requireUuid($noteKey, $entry->entry_key);
+        $application = $entry->source_type === CustomerCreditApplication::SOURCE;
+        if ($entry->source_id !== $noteKey.':'.$entry->entry_key || count($lines) !== 2
             || $lines[0]['side'] !== 'debit' || $lines[0]['invoice_key'] === null || $lines[0]['customer_id'] === null
-            || $lines[1]['side'] !== 'credit' || $lines[1]['customer_id'] !== null || $lines[1]['supplier_id'] !== null
-            || $lines[0]['account_id'] === $lines[1]['account_id']) {
-            throw new DomainException('Invalid customer refund journal.');
+            || $lines[1]['side'] !== 'credit' || $lines[1]['supplier_id'] !== null
+            || ($application && ($lines[1]['customer_id'] !== $lines[0]['customer_id'] || $lines[1]['invoice_key'] === null
+                || $lines[1]['invoice_key'] === $lines[0]['invoice_key']))
+            || (! $application && ($lines[1]['customer_id'] !== null || $lines[0]['account_id'] === $lines[1]['account_id']))) {
+            throw new DomainException('Invalid customer credit journal.');
         }
-        $original = PostedJournalEntry::posting((int) $refund->id, $refund->entry_key, $refund->source_type,
-            $refund->source_id, $refund->posting_date, $this->identity($refund->posted_by), $lines);
-        if ($original->balancedTotalBdt !== $refund->balanced_total_bdt || ! hash_equals($original->fingerprint(), $refund->request_hash)) {
-            throw new DomainException('Refund journal requires reconciliation.');
+        $original = PostedJournalEntry::posting((int) $entry->id, $entry->entry_key, $entry->source_type,
+            $entry->source_id, $entry->posting_date, $this->identity($entry->posted_by), $lines);
+        if ($original->balancedTotalBdt !== $entry->balanced_total_bdt || ! hash_equals($original->fingerprint(), $entry->request_hash)) {
+            throw new DomainException('Credit journal requires reconciliation.');
         }
 
         $ar = $lines[0];
-        $invoice = $this->connection->table('sales_invoice_postings')->useWritePdo()
-            ->where('invoice_key', $ar['invoice_key'])->lockForUpdate()
-            ->first(['customer_id', 'warehouse_id', 'receivable_account_id', 'journal_entry_id']);
-        if (! $invoice || (int) $invoice->customer_id !== $ar['customer_id'] || (int) $invoice->receivable_account_id !== $ar['account_id']) {
-            throw new DomainException('Refund invoice scope mismatch.');
+        $accounts = [$ar['invoice_key'] => $ar['account_id']];
+        if ($application) {
+            $accounts[$lines[1]['invoice_key']] = $lines[1]['account_id'];
         }
-        $this->requireWarehouseAssignment($actor, $this->identity($invoice->warehouse_id));
+        ksort($accounts, SORT_STRING);
+        $invoiceIds = [];
+        foreach ($accounts as $invoiceKey => $accountId) {
+            $invoice = $this->connection->table('sales_invoice_postings')->useWritePdo()
+                ->where('invoice_key', $invoiceKey)->lockForUpdate()
+                ->first(['customer_id', 'warehouse_id', 'receivable_account_id', 'journal_entry_id']);
+            if (! $invoice || (int) $invoice->customer_id !== $ar['customer_id'] || (int) $invoice->receivable_account_id !== $accountId) {
+                throw new DomainException('Credit invoice scope mismatch.');
+            }
+            $this->requireWarehouseAssignment($actor, $this->identity($invoice->warehouse_id));
+            $invoiceIds[] = $this->identity($invoice->journal_entry_id);
+        }
         $note = $this->connection->table('journal_entries as note')->useWritePdo()
             ->join('journal_entry_lines as allocation', 'allocation.journal_entry_id', '=', 'note.id')
             ->where('note.entry_key', $noteKey)->where('note.kind', 'posting')->where('note.source_type', CustomerCreditNote::SOURCE)
@@ -1226,8 +1245,18 @@ final class SupplierSettlementService
             ->where('allocation.account_id', $ar['account_id'])->where('allocation.side', 'credit')
             ->where('allocation.amount_bdt', '>=', $ar['amount_bdt'])->sharedLock()->first(['note.id']);
         if (! $note || $this->connection->table('journal_entries')->useWritePdo()
-            ->whereIn('reverses_entry_id', [$note->id, $invoice->journal_entry_id])->first(['id'])) {
+            ->whereIn('reverses_entry_id', [$note->id, ...$invoiceIds])->first(['id'])) {
             throw new DomainException('Active credit note and invoice required.');
+        }
+    }
+
+    /** An invoice cannot fund more refunds and outgoing credits than its remaining receipts and incoming credits. */
+    private function assertApplicationCanBeRestored(string $target, string $amount): void
+    {
+        $net = (new CustomerCreditApplication($this->connection))->movements([$target])[$target] ?? null;
+        $refunds = (new CustomerCreditRefund($this->connection))->totals([$target])[$target] ?? '0.00';
+        if ($net === null || $this->activeSettledAmountForInvoice($target)->minus($net)->minus($refunds)->compareTo($amount) < 0) {
+            throw new DomainException('Reconcile dependent refunds or credit transfers before reversing this application.');
         }
     }
 

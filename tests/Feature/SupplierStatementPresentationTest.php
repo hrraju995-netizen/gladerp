@@ -391,6 +391,15 @@ class SupplierStatementPresentationTest extends TestCase
         $this->assertStringContainsString('Restore 150.00 BDT', $html);
         $this->assertStringContainsString('name="_token"', $html);
         $data['active_refunds'] = [];
+        $data['lines'][0]['source_type'] = 'customer_credit_application';
+        $data['active_applications'] = [302 => ['debit' => $data['lines'][0]['invoice_key'], 'credit' => 'cccccccc-cccc-4ccc-8ccc-cccccccccccc']];
+        $html = view('preview.customer-statement', $data)->render();
+        $this->assertStringContainsString(route('sales.credit-notes.applications.reverse', [302, $refund]), $html);
+        $this->assertStringContainsString('Reverse credit application', $html);
+        $this->assertStringContainsString('name="reason" required', $html);
+        $data['active_applications'] = [];
+        $this->assertStringNotContainsString('Reverse credit application', view('preview.customer-statement', $data)->render());
+        $data['lines'][0]['source_type'] = 'customer_credit_refund';
         $this->assertStringNotContainsString('Reverse refund', view('preview.customer-statement', $data)->render());
     }
 

@@ -187,6 +187,7 @@ final class GeneralLedgerReport
         $totalRefunded = BigDecimal::of('0.00');
         $creditNotes = [];
         $activeRefunds = [];
+        $activeApplications = [];
         $postedInvoices = [];
         $creditTargets = [];
         $totalInvoiced = BigDecimal::zero()->toScale(2);
@@ -234,6 +235,11 @@ final class GeneralLedgerReport
                     $note = $entry->entryKey;
                     $creditNotes[$invoiceKey][$note] = ($creditNotes[$invoiceKey][$note] ?? BigDecimal::zero())->plus($delta);
                 } elseif ($entry->sourceType === CustomerCreditApplication::SOURCE) {
+                    if ($entry->kind === 'posting') {
+                        $activeApplications[$entry->entryId][$line['side']] = $invoiceKey;
+                    } else {
+                        unset($activeApplications[$entry->reversesEntryId]);
+                    }
                     $delta = $line['side'] === 'debit' ? $amount : $amount->negated();
                     $invoiceTotals[$invoiceKey]['transfer'] = $invoiceTotals[$invoiceKey]['transfer']->plus($delta);
                     if (($entry->kind === 'posting') === ($line['side'] === 'debit')) {
@@ -277,7 +283,7 @@ final class GeneralLedgerReport
                     'debit_bdt' => $line['side'] === 'debit' ? $line['amount_bdt'] : '0.00',
                     'credit_bdt' => $line['side'] === 'credit' ? $line['amount_bdt'] : '0.00',
                     'running_receivable_bdt' => (string) $runningReceivable,
-                    ...($entry->sourceType === CustomerCreditRefund::SOURCE ? ['reversal_reason' => $entry->reversalReason] : []),
+                    ...(in_array($entry->sourceType, [CustomerCreditRefund::SOURCE, CustomerCreditApplication::SOURCE], true) ? ['reversal_reason' => $entry->reversalReason] : []),
                 ];
             }
         }
@@ -326,6 +332,7 @@ final class GeneralLedgerReport
             'refund_options' => $refundOptions,
             'credit_targets' => $creditTargets,
             'active_refunds' => $activeRefunds,
+            'active_applications' => $activeApplications,
             'total_settled_bdt' => (string) $totalSettled,
             'closing_receivable_bdt' => (string) $runningReceivable,
         ];

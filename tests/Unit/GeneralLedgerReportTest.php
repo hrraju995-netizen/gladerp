@@ -587,6 +587,25 @@ class GeneralLedgerReportTest extends TestCase
                 GeneralLedgerReport::accountStatement($account, $accounts, $afterTransfer)['closing_balance_bdt']);
         }
 
+        $this->assertSame([9 => ['debit' => $invoiceMain, 'credit' => $invoice95Days]], $applied['active_applications']);
+        $undo = $transfer->reverse(10, '60000000-0000-4000-8000-000000000010', '2026-12-19', 9, 'Wrong invoice');
+        $afterUndo = [...$afterTransfer, $undo];
+        $corrected = GeneralLedgerReport::customerStatement(7, $accounts, $afterUndo);
+        $this->assertSame([], $corrected['active_applications']);
+        $this->assertSame('110.00', $corrected['refund_options'][0]['available_bdt']);
+        $this->assertSame([$invoice95Days => '200.00'], $corrected['credit_targets']);
+        $this->assertSame('90.00', $corrected['closing_receivable_bdt']);
+        $this->assertSame('Wrong invoice', $corrected['lines'][array_key_last($corrected['lines'])]['reversal_reason']);
+        foreach (['2026-12-18' => '140.00', '2026-12-19' => '200.00'] as $date => $due) {
+            $aging = GeneralLedgerReport::customerReceivableAging($date, $accounts, $afterUndo);
+            $this->assertSame($due, $aging['customers'][7]['invoices'][$invoice95Days]['outstanding_bdt']);
+            $this->assertSame('90.00', $aging['total_outstanding_bdt']);
+        }
+        foreach ([102, 104] as $account) {
+            $this->assertSame(GeneralLedgerReport::accountStatement($account, $accounts, $beforeTransfer)['closing_balance_bdt'],
+                GeneralLedgerReport::accountStatement($account, $accounts, $afterUndo)['closing_balance_bdt']);
+        }
+
         $arStatement = GeneralLedgerReport::accountStatement(104, $accounts, $entries);
         $this->assertSame('1000.00', $arStatement['debit_movement_bdt']);
         $this->assertSame('250.00', $arStatement['credit_movement_bdt']);

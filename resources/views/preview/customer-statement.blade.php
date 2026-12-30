@@ -217,7 +217,33 @@
                         <td>{{ \Illuminate\Support\Carbon::parse($line['posting_date'])->format('d-m-Y') }}</td>
                         <td>
                             @if($line['source_type'] === 'customer_credit_application')
-                                {{ $line['debit_bdt'] === '0.00' ? 'Credit applied' : 'Credit transferred out' }}
+                                @if($line['kind'] === 'reversal')
+                                    Credit application reversal
+                                    <p>{{ $line['reversal_reason'] ?? '' }}</p>
+                                @else
+                                    {{ $line['debit_bdt'] === '0.00' ? 'Credit applied' : 'Credit transferred out' }}
+                                    @if(!isset($active_applications[$line['entry_id']]))
+                                        (reversed)
+                                    @elseif($line['debit_bdt'] !== '0.00' && \Illuminate\Support\Facades\Route::has('sales.credit-notes.applications.reverse'))
+                                        @can('accounting.journals.reverse')
+                                            <details>
+                                                <summary>Reverse credit application</summary>
+                                                <form method="post" action="{{ route('sales.credit-notes.applications.reverse', ['entry' => $line['entry_id'], 'application' => $line['entry_key']]) }}">
+                                                    @csrf
+                                                    @php
+                                                        $retry = session('reversal_retry');
+                                                        $key = ($retry['application'] ?? null) === $line['entry_key'] ? $retry['key'] : \Illuminate\Support\Str::uuid();
+                                                    @endphp
+                                                    <input type="hidden" name="reversal_entry_key" value="{{ $key }}">
+                                                    <input type="hidden" name="reversal_date" value="{{ now('Asia/Dhaka')->format('Y-m-d') }}">
+                                                    <p>Restore {{ $line['debit_bdt'] }} BDT to the original credit note and increase the balance of invoice <code>{{ $active_applications[$line['entry_id']]['credit'] }}</code> by the same amount.</p>
+                                                    <label>Reason for correction <input name="reason" required maxlength="1000"></label>
+                                                    <button type="submit">Confirm reversal of #{{ $line['entry_id'] }}</button>
+                                                </form>
+                                            </details>
+                                        @endcan
+                                    @endif
+                                @endif
                             @elseif($line['source_type'] === 'customer_credit_refund')
                                 {{ $line['kind'] === 'reversal' ? 'Refund reversal' : 'Customer refund' }}
                                 @if($line['kind'] === 'reversal')
