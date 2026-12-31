@@ -393,7 +393,15 @@ class SupplierStatementPresentationTest extends TestCase
         $html = view('preview.supplier-statement', $data)->render();
         $this->assertStringContainsString(route('purchase.debit-notes.refunds.reverse', [102, $note]), $html);
         $this->assertStringContainsString('name="reason"', $html);
+        $data['lines'][0]['source_type'] = 'supplier_credit_application';
+        $target = array_key_first($data['supplier_credit_targets']);
+        $data['active_supplier_credits'][102]['debit'] = $target;
+        $data['lines'][] = array_replace($data['lines'][0], ['bill_key' => $target, 'credit_bdt' => '0.00', 'debit_bdt' => '40.00']);
+        $html = view('preview.supplier-statement', $data)->render();
+        $this->assertSame(1, substr_count($html, route('purchase.debit-notes.applications.reverse', [102, $note])));
         $data['active_supplier_credits'] = [];
+        $this->assertStringNotContainsString('Reverse supplier credit application', view('preview.supplier-statement', $data)->render());
+        $data['lines'][0]['source_type'] = 'supplier_credit_refund';
         $this->assertStringNotContainsString('Reverse supplier refund', view('preview.supplier-statement', $data)->render());
         $this->assertStringContainsString('max="150.00"', $html);
         $this->assertStringContainsString('name="_token"', $html);

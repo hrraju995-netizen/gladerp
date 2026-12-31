@@ -257,6 +257,11 @@ final class SupplierSettlementController
         return back()->with('supplier_credit_status', ($apply ? 'Credit applied in journal #' : 'Refund received in journal #').$response->getData(true)['data']['journal_entry_id']);
     }
 
+    public function reverseSupplierApplication(Request $request, string $entry, string $application): JsonResponse|RedirectResponse
+    {
+        return $this->reverse($request, $entry, null, $application, true);
+    }
+
     public function reverseSupplierRefund(Request $request, string $entry, string $refund): JsonResponse|RedirectResponse
     {
         return $this->reverse($request, $entry, $refund, null, true);

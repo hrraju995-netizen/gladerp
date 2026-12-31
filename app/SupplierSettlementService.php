@@ -550,16 +550,17 @@ final class SupplierSettlementService
                     throw new DomainException('Reversal date cannot precede the original posting date.');
                 }
 
-                if (in_array($originalRow->source_type, [SupplierCredit::APPLICATION, SupplierDebitNote::SOURCE, CustomerCreditNote::SOURCE, SalesDeliveryCogs::RETURN_SOURCE, SalesDeliveryCogs::SOURCE], true)) {
+                if (in_array($originalRow->source_type, [SupplierDebitNote::SOURCE, CustomerCreditNote::SOURCE, SalesDeliveryCogs::RETURN_SOURCE, SalesDeliveryCogs::SOURCE], true)) {
                     throw new DomainException('Return and cost journals require a linked correction.');
                 }
                 $creditLines = null;
                 $linkedKey = $applicationKey ?? $refundKey;
                 $isApplication = $originalRow->source_type === CustomerCreditApplication::SOURCE;
-                if ($supplierCredit || $originalRow->source_type === SupplierCredit::REFUND) {
-                    if (! $supplierCredit || $refundKey === null || $applicationKey !== null
-                        || $originalRow->source_type !== SupplierCredit::REFUND || $originalRow->entry_key !== $refundKey) {
-                        throw new DomainException('Use the matching supplier refund correction.');
+                if ($supplierCredit || in_array($originalRow->source_type, [SupplierCredit::REFUND, SupplierCredit::APPLICATION], true)) {
+                    if (! $supplierCredit || $linkedKey === null || ($applicationKey !== null && $refundKey !== null)
+                        || $originalRow->source_type !== ($applicationKey !== null ? SupplierCredit::APPLICATION : SupplierCredit::REFUND)
+                        || $originalRow->entry_key !== $linkedKey) {
+                        throw new DomainException('Use the matching supplier credit correction.');
                     }
                     $creditLines = $this->loadEntryLines($journalEntryId);
                     $this->lockSupplierCreditScope($originalRow, $creditLines, $actor);
@@ -664,6 +665,15 @@ final class SupplierSettlementService
 
                 if ($supplierCredit && $normalizedDate !== now('Asia/Dhaka')->format('Y-m-d')) {
                     throw new DomainException('Reverse supplier credit on the current business date.');
+                }
+                if ($originalRow->source_type === SupplierCredit::APPLICATION) {
+                    $target = $creditLines[0]['bill_key'];
+                    $credits = new SupplierCredit($this->connection);
+                    $net = $credits->movements([$target])[$target] ?? null;
+                    $refunds = $credits->refunds([$target])[$target] ?? '0.00';
+                    if ($net === null || $this->activeSettledAmountForBill($target)->minus($net)->minus($refunds)->compareTo($creditLines[0]['amount_bdt']) < 0) {
+                        throw new DomainException('Reverse dependent supplier refunds or credit transfers first.');
+                    }
                 }
                 if ($isApplication) {
                     $this->assertApplicationCanBeRestored($creditLines[1]['invoice_key'], $creditLines[1]['amount_bdt']);
@@ -1267,9 +1277,8 @@ final class SupplierSettlementService
         if ($entry->source_id !== $note.':'.$entry->entry_key || count($lines) !== 2
             || $lines[0]['side'] !== 'debit' || $lines[1]['side'] !== 'credit'
             || $lines[1]['supplier_id'] === null || $lines[1]['bill_key'] === null
-            || $lines[0]['customer_id'] !== null || $lines[0]['supplier_id'] !== null
-            || $lines[0]['account_id'] === $lines[1]['account_id']) {
-            throw new DomainException('Invalid supplier refund journal.');
+            || $lines[0]['customer_id'] !== null || $lines[1]['customer_id'] !== null) {
+            throw new DomainException('Invalid supplier credit journal.');
         }
         $original = PostedJournalEntry::posting((int) $entry->id, $entry->entry_key, $entry->source_type,
             $entry->source_id, $entry->posting_date, $this->identity($entry->posted_by), $lines);
@@ -1278,11 +1287,25 @@ final class SupplierSettlementService
         }
 
         $ap = $lines[1];
-        $bill = $this->lockActivePostedBill($actor, $ap['bill_key']);
-        if ($bill['supplier_id'] !== $ap['supplier_id'] || $bill['payable_account_id'] !== $ap['account_id']) {
-            throw new DomainException('Supplier bill scope mismatch.');
+        $bills = [$ap['bill_key'] => $ap['account_id']];
+        if ($entry->source_type === SupplierCredit::APPLICATION) {
+            if ($lines[0]['supplier_id'] !== $ap['supplier_id'] || $lines[0]['bill_key'] === null || $lines[0]['bill_key'] === $ap['bill_key']) {
+                throw new DomainException('Invalid supplier credit transfer.');
+            }
+            $bills[$lines[0]['bill_key']] = $lines[0]['account_id'];
+        } elseif ($lines[0]['supplier_id'] !== null || $lines[0]['account_id'] === $ap['account_id']) {
+            throw new DomainException('Invalid supplier refund journal.');
         }
-        $this->requireSettlementAccounts([$lines[0]['account_id'] => [config('business.coa.cash_in_hand'), config('business.coa.cash_at_bank')]]);
+        ksort($bills, SORT_STRING);
+        foreach ($bills as $billKey => $accountId) {
+            $bill = $this->lockActivePostedBill($actor, $billKey);
+            if ($bill['supplier_id'] !== $ap['supplier_id'] || $bill['payable_account_id'] !== $accountId) {
+                throw new DomainException('Supplier bill scope mismatch.');
+            }
+        }
+        if ($entry->source_type === SupplierCredit::REFUND) {
+            $this->requireSettlementAccounts([$lines[0]['account_id'] => [config('business.coa.cash_in_hand'), config('business.coa.cash_at_bank')]]);
+        }
         $allocation = $this->connection->table('journal_entries as note')->useWritePdo()
             ->join('journal_entry_lines as ap', 'ap.journal_entry_id', '=', 'note.id')
             ->where('note.kind', 'posting')->where('note.entry_key', $note)->where('note.source_type', SupplierDebitNote::SOURCE)

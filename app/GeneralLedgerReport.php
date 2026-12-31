@@ -91,7 +91,7 @@ final class GeneralLedgerReport
                     ];
                 }
 
-                if ($entry->sourceType === SupplierCredit::REFUND) {
+                if (in_array($entry->sourceType, [SupplierCredit::REFUND, SupplierCredit::APPLICATION], true)) {
                     if ($entry->kind === 'posting') {
                         $activeSupplierCredits[$entry->entryId][$line['side']] = $billKey;
                     } else {
@@ -150,7 +150,7 @@ final class GeneralLedgerReport
                     'debit_bdt' => $line['side'] === 'debit' ? $line['amount_bdt'] : '0.00',
                     'credit_bdt' => $line['side'] === 'credit' ? $line['amount_bdt'] : '0.00',
                     'running_payable_bdt' => (string) $runningPayable,
-                    ...($entry->sourceType === SupplierCredit::REFUND ? ['reversal_reason' => $entry->reversalReason] : []),
+                    ...(in_array($entry->sourceType, [SupplierCredit::REFUND, SupplierCredit::APPLICATION], true) ? ['reversal_reason' => $entry->reversalReason] : []),
                 ];
             }
         }

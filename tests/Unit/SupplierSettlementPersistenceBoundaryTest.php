@@ -136,6 +136,34 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
         }
     }
 
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function test_supplier_application_reversal_checks_both_bills_and_dependent_credit(): void
+    {
+        Carbon::setTestNow('2026-12-16 12:00:00');
+        foreach (['fresh', 'replay', 'wrong_supplier', 'unassigned', 'spent', 'refunded', 'wrong_route', 'generic', 'failure'] as $case) {
+            [$service, $request, $trace] = $this->settlementFixture('undo_apply_'.$case);
+            try {
+                $result = $service->reversePostedJournalEntry($request, 102, self::UNDO, '2026-12-16', 'Incorrect application.',
+                    $case === 'wrong_route' ? self::ENTRY : null, in_array($case, ['wrong_route', 'generic'], true) ? null : self::ENTRY, $case !== 'generic');
+                $this->assertContains($case, ['fresh', 'replay']);
+                $this->assertSame([self::TARGET, self::BILL], $trace->locks);
+                $this->assertSame($case === 'replay', $result['replayed']);
+                $this->assertCount($case === 'replay' ? 0 : 2, $trace->writes);
+                if ($case === 'fresh') {
+                    $this->assertSame(['reversal', 102, 'Incorrect application.', 'supplier_credit_application', self::PAYMENT.':'.self::ENTRY], $trace->reversal);
+                    $this->assertSame([201, '150.00', 'credit', 201, '150.00', self::BILL, 'debit', 5], $trace->credit);
+                    $this->assertSame([self::TARGET, 5], $trace->target);
+                }
+            } catch (RuntimeException $error) {
+                $this->assertNotContains($case, ['fresh', 'replay'], $case.$error->getMessage());
+                $this->assertCount($case === 'failure' ? 2 : 0, $trace->writes);
+            }
+            $this->assertSame([], $trace->unexpected);
+            $this->assertSame(['accounting.journals.reverse', 'accounting.journals.reverse'], $trace->abilities);
+        }
+    }
+
     public function test_bill_posting_remains_disabled_without_policy_and_posts_or_replays_atomically_with_policy(): void
     {
         $unwiredConnection = $this->createMock(Connection::class);
@@ -422,6 +450,8 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
             ['updatePaymentDraft', 'purchase.payments.edit', ['invalid-payment']],
             ['reviewPaymentDraft', 'purchase.payments.approve', ['invalid-payment', 'approve']],
             ['postPayment', 'purchase.payments.post', ['invalid-payment']],
+            ['reverseSupplierRefund', 'accounting.journals.reverse', ['bad', 'bad']],
+            ['reverseSupplierApplication', 'accounting.journals.reverse', ['bad', 'bad']],
             ['reverseJournalEntry', 'accounting.journals.reverse', ['invalid-entry']],
             ['reverseCreditApplication', 'accounting.journals.reverse', ['invalid-entry', 'invalid-application']],
         ] as [$method, $ability, $arguments]) {
@@ -489,8 +519,10 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
                 $trace->unexpected[] = 'read replica';
             }
             if (str_starts_with($mode, 'undo_')) {
-                $original = PostedJournalEntry::posting(102, self::ENTRY, 'supplier_credit_refund', self::PAYMENT.':'.self::ENTRY, '2026-12-15', 9, [
-                    ['account_id' => $mode === 'undo_cash' ? 101 : 102, 'side' => 'debit', 'amount_bdt' => '150.00'],
+                $application = str_starts_with($mode, 'undo_apply_');
+                $original = PostedJournalEntry::posting(102, self::ENTRY, $application ? 'supplier_credit_application' : 'supplier_credit_refund', self::PAYMENT.':'.self::ENTRY, '2026-12-15', 9, [
+                    $application ? ['account_id' => 201, 'side' => 'debit', 'amount_bdt' => '150.00', 'supplier_id' => 5, 'bill_key' => self::TARGET]
+                        : ['account_id' => $mode === 'undo_cash' ? 101 : 102, 'side' => 'debit', 'amount_bdt' => '150.00'],
                     ['account_id' => 201, 'side' => 'credit', 'amount_bdt' => '150.00', 'supplier_id' => 5, 'bill_key' => self::BILL],
                 ]);
                 if (str_contains($sql, 'from "journal_entries" as "note"')) {
@@ -501,7 +533,7 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
                 }
                 if (str_contains($sql, 'from "journal_entries"')) {
                     if (str_contains($sql, '"reverses_entry_id" = ?')) {
-                        return $bindings[0] === 102 && in_array($mode, ['undo_replay', 'undo_conflict'], true) ? [(object) ['id' => 103, 'posted_by' => 9, 'entry_key' => self::UNDO, 'reversal_reason' => $mode === 'undo_conflict' ? 'Other' : 'Incorrect refund.', 'posting_date' => '2026-12-16', 'balanced_total_bdt' => '150.00']] : [];
+                        return $bindings[0] === 102 && in_array($mode, ['undo_replay', 'undo_conflict', 'undo_apply_replay'], true) ? [(object) ['id' => 103, 'posted_by' => 9, 'entry_key' => self::UNDO, 'reversal_reason' => $mode === 'undo_conflict' ? 'Other' : ($application ? 'Incorrect application.' : 'Incorrect refund.'), 'posting_date' => '2026-12-16', 'balanced_total_bdt' => '150.00']] : [];
                     }
 
                     return [(object) ['id' => 102, 'kind' => 'posting', 'source_type' => $original->sourceType, 'entry_key' => self::ENTRY, 'source_id' => $original->sourceId, 'posting_date' => '2026-12-15', 'posted_by' => 9, 'balanced_total_bdt' => '150.00', 'request_hash' => $mode === 'undo_tampered' ? 'bad' : $original->fingerprint()]];
@@ -517,6 +549,13 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
                 }
             }
             if (str_contains($sql, 'from "journal_entry_lines" as "sc"')) {
+                if (str_starts_with($mode, 'undo_apply_') && in_array(self::TARGET, $bindings, true)) {
+                    if (in_array('supplier_credit_application', $bindings, true)) {
+                        return [(object) ['bill_key' => self::TARGET, 'amount' => $mode === 'undo_apply_spent' ? '-149.99' : '-150.00']];
+                    }
+
+                    return $mode === 'undo_apply_refunded' ? [(object) ['bill_key' => self::TARGET, 'amount' => '0.01']] : [];
+                }
                 if (in_array('supplier_credit_application', $bindings, true) && in_array($mode, ['payment_post_after_application', 'bill_reverse_blocked_by_credit'], true)) {
                     return [(object) ['bill_key' => self::BILL, 'amount' => '-800.00']];
                 }
@@ -578,7 +617,7 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
                 return [(object) $this->account()];
             }
             if (str_contains($sql, 'from "warehouse_assignments"')) {
-                if ($mode === 'apply_unassigned' && $bindings[1] === 3) {
+                if (in_array($mode, ['apply_unassigned', 'undo_apply_unassigned'], true) && $bindings[1] === 3) {
                     return [];
                 }
 
@@ -607,10 +646,10 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
                 ]];
             }
             if (str_contains($sql, 'from "supplier_bill_postings"')) {
-                if (str_starts_with($mode, 'apply_')) {
+                if (str_starts_with($mode, 'apply_') || str_starts_with($mode, 'undo_apply_')) {
                     $trace->locks[] = $bindings[0];
                     if ($bindings[0] === self::TARGET) {
-                        return [(object) ['bill_key' => self::TARGET, 'supplier_id' => $mode === 'apply_wrong_supplier' ? 6 : 5, 'warehouse_id' => 3,
+                        return [(object) ['bill_key' => self::TARGET, 'supplier_id' => in_array($mode, ['apply_wrong_supplier', 'undo_apply_wrong_supplier'], true) ? 6 : 5, 'warehouse_id' => 3,
                             'payable_account_id' => 201, 'payable_bdt' => $mode === 'apply_short' ? '149.99' : '200.00', 'journal_entry_id' => 110]];
                     }
                 }
@@ -807,7 +846,7 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
                 $trace->credit = [$bindings[0], $bindings[1], $bindings[7], $bindings[9], $bindings[10], $bindings[11], $bindings[16], $bindings[17]];
             }
 
-            return ! in_array($mode, ['refund_failure', 'apply_failure', 'undo_failure'], true);
+            return ! in_array($mode, ['refund_failure', 'apply_failure', 'undo_failure', 'undo_apply_failure'], true);
         });
 
         $gate = $this->createMock(Gate::class);

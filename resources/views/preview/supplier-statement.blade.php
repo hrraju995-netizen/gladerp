@@ -124,22 +124,24 @@
                         <th scope="row">#{{ $line['entry_id'] }} · <code>{{ $line['entry_key'] }}</code></th>
                         <td>{{ \Illuminate\Support\Carbon::parse($line['posting_date'])->format('d-m-Y') }}</td>
                         <td>
-                            {{ match ($line['source_type']) { 'supplier_debit_note' => 'Supplier Debit Note', 'supplier_credit_refund' => $line['kind'] === 'reversal' ? 'Supplier refund reversal' : 'Supplier refund received', 'supplier_credit_application' => $line['credit_bdt'] === '0.00' ? 'Credit applied' : 'Credit transferred out', default => ucfirst($line['kind']) } }}
-                            @if($line['source_type'] === 'supplier_credit_refund')
+                            {{ match ($line['source_type']) { 'supplier_debit_note' => 'Supplier Debit Note', 'supplier_credit_refund' => $line['kind'] === 'reversal' ? 'Supplier refund reversal' : 'Supplier refund received', 'supplier_credit_application' => $line['kind'] === 'reversal' ? 'Credit application reversal' : ($line['credit_bdt'] === '0.00' ? 'Credit applied' : 'Credit transferred out'), default => ucfirst($line['kind']) } }}
+                            @if(in_array($line['source_type'], ['supplier_credit_refund', 'supplier_credit_application'], true))
+                                @php($application = $line['source_type'] === 'supplier_credit_application')
+                                @php($reverseRoute = $application ? 'purchase.debit-notes.applications.reverse' : 'purchase.debit-notes.refunds.reverse')
                                 @if($line['kind'] === 'reversal')
                                     <p>{{ $line['reversal_reason'] ?? '' }}</p>
                                 @elseif(!isset($active_supplier_credits[$line['entry_id']]))
                                     (reversed)
-                                @elseif(\Illuminate\Support\Facades\Route::has('purchase.debit-notes.refunds.reverse'))
+                                @elseif($line['credit_bdt'] !== '0.00' && \Illuminate\Support\Facades\Route::has($reverseRoute))
                                     @can('accounting.journals.reverse')
                                         <details>
-                                            <summary>Reverse supplier refund</summary>
-                                            <form method="post" action="{{ route('purchase.debit-notes.refunds.reverse', [$line['entry_id'], $line['entry_key']]) }}">
+                                            <summary>{{ $application ? 'Reverse supplier credit application' : 'Reverse supplier refund' }}</summary>
+                                            <form method="post" action="{{ route($reverseRoute, [$line['entry_id'], $line['entry_key']]) }}">
                                                 @csrf
                                                 @php($retry = session('supplier_reversal_retry'))
-                                                <input type="hidden" name="reversal_entry_key" value="{{ ($retry['refund'] ?? null) === $line['entry_key'] ? $retry['key'] : \Illuminate\Support\Str::uuid() }}">
+                                                <input type="hidden" name="reversal_entry_key" value="{{ ($retry[$application ? 'application' : 'refund'] ?? null) === $line['entry_key'] ? $retry['key'] : \Illuminate\Support\Str::uuid() }}">
                                                 <input type="hidden" name="reversal_date" value="{{ now('Asia/Dhaka')->format('Y-m-d') }}">
-                                                <p>Restore {{ $line['credit_bdt'] }} BDT to the debit note and reverse the original cash or bank receipt.</p>
+                                                <p>Restore {{ $line['credit_bdt'] }} BDT to the debit note @if($application) and reopen the same amount on bill {{ $active_supplier_credits[$line['entry_id']]['debit'] }}.@else and reverse the original cash or bank receipt.@endif</p>
                                                 <label>Reason for correction <input name="reason" required maxlength="1000"></label>
                                                 <button type="submit">Confirm reversal of #{{ $line['entry_id'] }}</button>
                                             </form>

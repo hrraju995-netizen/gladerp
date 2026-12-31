@@ -146,6 +146,17 @@ class GeneralLedgerReportTest extends TestCase
         $applied = GeneralLedgerReport::supplierStatement(5, $accounts, $afterApply);
         $this->assertSame('50.00', $applied['supplier_credit_options'][0]['available_bdt']);
         $this->assertSame([$otherBill => '140.00'], $applied['supplier_credit_targets']);
+        $this->assertSame(['debit' => $otherBill, 'credit' => self::BILL], $applied['active_supplier_credits'][7]);
+        $unapplied = [...$afterApply, $application->reverse(8, '10000000-0000-4000-8000-000000000008', '2026-12-16', 9, 'Incorrect application.')];
+        $restored = GeneralLedgerReport::supplierStatement(5, $accounts, $unapplied);
+        $this->assertArrayNotHasKey(7, $restored['active_supplier_credits']);
+        $this->assertSame('110.00', $restored['supplier_credit_options'][0]['available_bdt']);
+        $this->assertSame([$otherBill => '200.00'], $restored['supplier_credit_targets']);
+        $this->assertSame('90.00', $restored['closing_payable_bdt']);
+        foreach (['2026-12-15' => '140.00', '2026-12-16' => '200.00'] as $date => $due) {
+            $this->assertSame($due, GeneralLedgerReport::supplierPayableAging($date, $accounts, $unapplied)['suppliers'][5]['bills'][$otherBill]['outstanding_bdt']);
+        }
+        $this->assertSame(GeneralLedgerReport::accountStatement(201, $accounts, $beforeApply)['closing_balance_bdt'], GeneralLedgerReport::accountStatement(201, $accounts, $unapplied)['closing_balance_bdt']);
         $this->assertSame('90.00', $applied['closing_payable_bdt']);
         foreach (['2026-12-14' => '200.00', '2026-12-15' => '140.00'] as $date => $due) {
             $aging = GeneralLedgerReport::supplierPayableAging($date, $accounts, $afterApply);
