@@ -1149,15 +1149,18 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
 
     public function test_delivery_balances_require_matching_final_records_and_issue_ledger_rows(): void
     {
-        foreach (['partial', 'empty', 'orphan', 'missing_marker', 'missing_issue', 'altered_quantity'] as $case) {
+        foreach (['partial', 'empty', 'reversed', 'orphan', 'missing_marker', 'missing_issue', 'altered_quantity'] as $case) {
             [$service, $request, $trace] = $this->fulfilmentFixture(TradeOrderKind::Sales, 'delivery_balance_'.$case);
             try {
                 $result = $service->salesDeliveryBalances($request, self::ORDER);
-                $this->assertContains($case, ['partial', 'empty']);
+                $this->assertContains($case, ['partial', 'empty', 'reversed']);
+                if ($case === 'reversed') {
+                    $this->assertSame(77, $result['deliveries'][self::LINE]);
+                }
                 $this->assertSame(['ordered' => '3.000000', 'delivered' => $case === 'partial' ? '1.000000' : '0.000000',
                     'remaining' => $case === 'partial' ? '2.000000' : '3.000000'], $result['balances'][self::LINE]);
             } catch (RuntimeException $error) {
-                $this->assertNotContains($case, ['partial', 'empty']);
+                $this->assertNotContains($case, ['partial', 'empty', 'reversed']);
                 $this->assertSame('Delivery balances could not be verified.', $error->getMessage());
             }
             $this->assertSame(['sales.orders.view', 'sales.fulfilments.view', 'sales.fulfilments.view', 'sales.orders.view'], $trace->abilities);
@@ -1693,10 +1696,11 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
                         'request_hash' => $issue->fingerprint(), 'dispatch_id' => null, 'destination_warehouse_id' => null]];
                 }
                 if (str_contains($sql, 'join "sales_delivery_postings"')) {
-                    $this->assertSame([self::ORDER], $bindings);
+                    $this->assertSame(['sales_delivery_cogs', 'reversal', self::ORDER], $bindings);
+                    $this->assertStringContainsString('posting.delivery_key::text = correction.source_id', $sql);
 
                     return $stockComparison || in_array($mode, ['delivery_balance_empty', 'delivery_balance_missing_marker', 'delivery_balance_pin_match'], true) ? []
-                        : [(object) [...$submittedHeader, 'actor_id' => 9, 'delivery_version' => 3, 'delivery_hash' => $draft->request->fingerprint()]];
+                        : [(object) [...$submittedHeader, 'correction_id' => $mode === 'delivery_balance_reversed' ? 77 : null, 'actor_id' => 9, 'delivery_version' => 3, 'delivery_hash' => $draft->request->fingerprint()]];
                 }
             }
             if ($posting && str_contains($sql, 'from "stock_ledger_entries"')) {
