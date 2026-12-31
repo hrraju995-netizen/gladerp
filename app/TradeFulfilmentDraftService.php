@@ -478,11 +478,11 @@ final class TradeFulfilmentDraftService
             });
     }
 
-    private function compatibleBillAllocations(TradeOrderDocument $order, int $actor): Builder
+    private function compatibleBillAllocations(TradeOrderDocument $order, int $actor, bool $history = false): Builder
     {
         return $this->connection->table('supplier_bill_allocations as a')->useWritePdo()
             ->join('goods_receipt_postings as p', 'p.receipt_key', '=', 'a.receipt_key')
-            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('goods_receipt_reversals as undo')->whereColumn('undo.receipt_key', 'p.receipt_key'))
+            ->unless($history, fn ($query) => $query->whereNotExists(fn ($q) => $q->selectRaw('1')->from('goods_receipt_reversals as undo')->whereColumn('undo.receipt_key', 'p.receipt_key')))
             ->join('trade_order_documents as o', 'o.order_key', '=', 'p.order_key')
             ->join('trade_fulfilment_drafts as receipt', 'receipt.draft_key', '=', 'p.receipt_key')
             ->whereColumn('receipt.order_key', 'o.order_key')->whereColumn('receipt.order_kind', 'o.kind')
@@ -533,7 +533,7 @@ final class TradeFulfilmentDraftService
 
         return $this->withLockedOrder($request, TradeOrderKind::Purchase, $orderKey, 'allocate_bill',
             function (TradeOrderDocument $order, int $actor) use ($page, $invoiceNumber): array {
-                $anchor = $this->compatibleBillAllocations($order, $actor)
+                $anchor = $this->compatibleBillAllocations($order, $actor, true)
                     ->join('supplier_bill_draft_receipts as link', 'link.allocation_key', '=', 'a.allocation_key')
                     ->whereColumn('link.receipt_key', 'a.receipt_key')->whereColumn('link.bill_key', 'bill.bill_key')
                     ->where('o.order_key', $order->orderKey)->selectRaw('1');
@@ -572,11 +572,20 @@ final class TradeFulfilmentDraftService
         if ($header === null) {
             return [];
         }
-        $rows = $this->compatibleBillAllocations($order, $actor)
+        $rows = $this->compatibleBillAllocations($order, $actor, ($header->state ?? null) === 'approved')
             ->join('supplier_bill_draft_receipts as link', 'link.allocation_key', '=', 'a.allocation_key')
+            ->leftJoin('goods_receipt_reversals as correction', 'correction.receipt_key', '=', 'a.receipt_key')
             ->where('link.bill_key', $billKey)->whereColumn('link.receipt_key', 'a.receipt_key')
             ->select('a.allocation_key', 'a.receipt_key', 'o.order_key')->selectSub($this->allocationAmountQuery(), 'unrounded_amount_bdt')
+            ->addSelect('correction.posting_date as reversed_on')
             ->orderBy('a.allocation_key')->get();
+        $receiptCorrections = [];
+        foreach ($rows as $row) {
+            if (isset($row->reversed_on)) {
+                $receiptCorrections[$row->receipt_key] = $row->reversed_on;
+            }
+            unset($row->reversed_on);
+        }
         if (! $rows->containsStrict('order_key', $order->orderKey)) {
             return [];
         }
@@ -629,7 +638,7 @@ final class TradeFulfilmentDraftService
         }
 
         return ['header' => $header, 'invoice' => $invoice, 'rows' => $rows, 'items' => $items, 'order' => $order,
-            'payable' => $payable, ...$amounts];
+            'payable' => $payable, 'receiptCorrections' => $receiptCorrections, ...$amounts];
     }
 
     public function reviewSupplierBill(Request $request, string $orderKey, string $billKey, string $action, ?string $expectedHash = null): array

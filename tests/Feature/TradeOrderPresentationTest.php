@@ -129,6 +129,9 @@ class TradeOrderPresentationTest extends TestCase
         $previouslyApprovedHtml = view('preview.saved-supplier-bill-draft', $base)->render();
         $this->assertStringContainsString('Payable not yet determined.', $previouslyApprovedHtml);
         $this->assertStringNotContainsString('Payable determined:', $previouslyApprovedHtml);
+        $corrected = view('preview.saved-supplier-bill-draft', [...$base, 'receiptCorrections' => [$receiptKey => '2026-12-30']])->render();
+        $this->assertStringContainsString('Receipt reversed on 2026-12-30', $corrected);
+        $this->assertStringContainsString('current outstanding amounts', $corrected);
         $this->assertStringNotContainsString('Round each line before adding', $previouslyApprovedHtml);
         $this->assertStringContainsString('action="/trade/purchase/orders/'.$orderKey.'/fulfilment-drafts/supplier-bill-drafts/'.$billKey.'/payable"', $previouslyApprovedHtml);
 

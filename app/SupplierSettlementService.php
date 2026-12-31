@@ -553,7 +553,7 @@ final class SupplierSettlementService
                     throw new DomainException('Reversal date cannot precede the original posting date.');
                 }
 
-                if (in_array($originalRow->source_type, [SupplierDebitNote::SOURCE, CustomerCreditNote::SOURCE, SalesDeliveryCogs::RETURN_SOURCE, SalesDeliveryCogs::SOURCE], true)) {
+                if (in_array($originalRow->source_type, [SupplierDebitNote::SOURCE, SupplierDebitNote::RECEIPT_ADJUSTMENT, CustomerCreditNote::SOURCE, SalesDeliveryCogs::RETURN_SOURCE, SalesDeliveryCogs::SOURCE], true)) {
                     throw new DomainException('Return and cost journals require a linked correction.');
                 }
                 $creditLines = null;

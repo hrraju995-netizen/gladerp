@@ -68,7 +68,7 @@ final class StockValuationEngine
         /** @var array<int, array{qty: StockQuantity, value: BigDecimal, unit_cost: string, returned: StockQuantity, reversed: BigDecimal}> $valuedDeliveryIssues */
         $valuedDeliveryIssues = [];
         $returnLayers = [];
-        $restore = $receiptLayers = [];
+        $restore = $receiptLayers = $pendingReceiptCosts = [];
         foreach ($ordered as $movement) {
             if ($movement['source_type'] === GoodsReceiptReversal::STOCK) {
                 $receiptLayers[$movement['source_id']][$movement['source_line']] = true;
@@ -117,24 +117,28 @@ final class StockValuationEngine
             $saveReceipt = $entry['source_type'] === 'goods_receipt' && isset($receiptLayers[$entry['source_id']][$entry['source_line']]);
             if ($saveReceipt) {
                 $receiptLayers[$entry['source_id']][$entry['source_line']] = [
-                    'pool' => $bucket, 'warehouse' => $warehouseId, 'product' => $productId, 'qty' => $qty->decimal(),
-                    'incomplete' => isset($incompleteBuckets[$warehouseId][$productId]), 'cost' => null,
+                    'id' => $id, 'warehouse' => $warehouseId, 'product' => $productId, 'qty' => $qty->decimal(), 'cost' => null,
                 ];
             }
             if ($entry['source_type'] === GoodsReceiptReversal::STOCK) {
                 $saved = $receiptLayers[$entry['source_id']][$entry['source_line']] ?? null;
                 if (! is_array($saved) || $kind !== StockMovementKind::Issue || $saved['warehouse'] !== $warehouseId
-                    || $saved['product'] !== $productId || $saved['qty'] !== $qty->decimal()
-                    || $saved['pool']['qty']->decimal() !== $bucket['qty']->minus($qty)->decimal()) {
+                    || $saved['product'] !== $productId || $saved['qty'] !== $qty->decimal()) {
                     throw new DomainException('Receipt correction does not match the original stock.');
                 }
-                $bucket = $saved['pool'];
+                $bucket['qty'] = $bucket['qty']->minus($qty);
                 $movementCost = $saved['cost'];
                 if ($movementCost !== null) {
+                    $index = array_search($saved['id'], array_column($bucket['layers'], 'source_entry_id'), true);
+                    if ($index === false || $bucket['layers'][$index]['remaining_qty']->decimal() !== $qty->decimal()
+                        || $bucket['pool_value']->compareTo($movementCost) < 0) {
+                        throw new DomainException('Receipt cost layer has been consumed.');
+                    }
+                    array_splice($bucket['layers'], $index, 1);
+                    $bucket['pool_value'] = $bucket['pool_value']->minus($movementCost);
                     $effectiveUnitCost = self::divideMoneyPerUnit($movementCost, $qty);
-                }
-                if (! $saved['incomplete']) {
-                    unset($incompleteBuckets[$warehouseId][$productId]);
+                } else {
+                    unset($pendingReceiptCosts[$warehouseId][$productId][$saved['id']]);
                 }
                 unset($receiptLayers[$entry['source_id']][$entry['source_line']]);
             } elseif (in_array($entry['source_type'], [SalesDeliveryReversal::STOCK, PurchaseReturnReversal::STOCK], true)) {
@@ -173,8 +177,10 @@ final class StockValuationEngine
                     }
                     if (! $saveReceipt) {
                         $uncostedEntryIds[] = $id;
+                        $incompleteBuckets[$warehouseId][$productId] = true;
+                    } else {
+                        $pendingReceiptCosts[$warehouseId][$productId][$id] = true;
                     }
-                    $incompleteBuckets[$warehouseId][$productId] = true;
                     $bucket['qty'] = $bucket['qty']->plus($qty);
                 } else {
                     $movementCost = BigDecimal::of($qty->decimal())
@@ -338,7 +344,7 @@ final class StockValuationEngine
                 }
             }
 
-            $valuationComplete = ! isset($incompleteBuckets[$warehouseId][$productId]);
+            $valuationComplete = ! isset($incompleteBuckets[$warehouseId][$productId]) && empty($pendingReceiptCosts[$warehouseId][$productId]);
             $closingValue = $valuationComplete ? (string) $bucket['pool_value']->toScale(2) : null;
 
             if ($isScopeWarehouse) {

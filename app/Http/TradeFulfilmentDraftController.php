@@ -47,7 +47,7 @@ final class TradeFulfilmentDraftController
         try {
             $result = app(TradeFulfilmentDraftService::class)->reverseGoodsReceipt($request, $order, $receipt, $payload['reversal_key'], $payload['reason']);
         } catch (DomainException|RuntimeException) {
-            $message = 'Receipt reversal not confirmed. Check shared bills, payments, returns, later stock movements and the accounting period.';
+            $message = 'Receipt reversal not confirmed. Check shared bill pricing, unposted drafts, payments, returns, stock usage and the accounting period.';
 
             return $request->expectsJson() ? response()->json(['message' => $message], 409)
                 : back()->withErrors(['reversal' => $message])->with('receipt_retry', ['receipt' => $receipt, 'key' => $payload['reversal_key']]);
@@ -55,7 +55,7 @@ final class TradeFulfilmentDraftController
         $ids = array_values($result['journal_ids']);
 
         return $request->expectsJson() ? response()->json(['data' => $result], $result['replayed'] ? 200 : 201, ['Cache-Control' => 'no-store'])
-            : back()->with('receipt_status', 'Goods Receipt '.$receipt.' reversed. Stock removed.'.($ids ? ' Supplier bill reversal journals #'.implode(', #', $ids) : ' No active posted bill.'));
+            : back()->with('receipt_status', 'Goods Receipt '.$receipt.' reversed. Stock removed.'.($ids ? ' Supplier bill correction journals #'.implode(', #', $ids) : ' No active posted bill.'));
     }
 
     public function reverseDelivery(Request $request, string $order, string $delivery): JsonResponse|RedirectResponse

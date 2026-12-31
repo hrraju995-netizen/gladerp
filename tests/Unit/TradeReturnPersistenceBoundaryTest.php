@@ -128,7 +128,7 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
     {
         $doc = $this->approvedReturn(TradeOrderKind::Purchase);
 
-        foreach (['purchase_fresh', 'purchase_replay', 'purchase_unbilled', 'purchase_short', 'purchase_failure', 'purchase_negative_stock'] as $mode) {
+        foreach (['purchase_fresh', 'purchase_after_adjustment', 'purchase_replay', 'purchase_unbilled', 'purchase_short', 'purchase_failure', 'purchase_negative_stock'] as $mode) {
             [$service, $request, $trace] = $this->returnFixture($doc, $mode);
             $plan = null;
             try {
@@ -140,7 +140,7 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
 
             $this->assertSame(['purchase.returns.post', 'purchase.returns.post'], $trace->abilities);
             $this->assertSame([], $trace->unexpected);
-            if ($mode === 'purchase_fresh') {
+            if (in_array($mode, ['purchase_fresh', 'purchase_after_adjustment'], true)) {
                 $this->assertNotNull($plan);
                 $this->assertFalse($plan->replayed);
                 $this->assertSame([self::LINE_1 => '7.500000'], $plan->remainingReturnableByLine);
@@ -515,8 +515,19 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
                         'debit_account_id' => 12, 'payable_account_id' => 210, 'payable_bdt' => '1500.00', 'journal_entry_id' => 90, 'posting_date' => '2026-12-10']];
                 }
                 if (str_contains($sql, 'from "supplier_bill_allocation_lines" as "item"')) {
+                    if ($mode === 'purchase_after_adjustment') {
+                        $this->assertStringContainsString('goods_receipt_reversals', $sql);
+                        $line = ['order_line_key' => self::LINE_1, 'product_id' => 10, 'bill_key' => self::INVOICE, 'unit_price_bdt' => '150.00'];
+
+                        return [(object) ($line + ['receipt_key' => self::PRIOR_RETURN, 'cancelled_receipt' => self::PRIOR_RETURN, 'quantity' => '4']),
+                            (object) ($line + ['receipt_key' => self::FULFILMENT, 'quantity' => '6'])];
+                    }
+
                     return [(object) ['receipt_key' => self::FULFILMENT, 'order_line_key' => self::LINE_1, 'product_id' => 10, 'bill_key' => self::INVOICE,
                         'quantity' => $mode === 'purchase_short' ? '1' : '10', 'unit_price_bdt' => '150.00']];
+                }
+                if ($mode === 'purchase_after_adjustment' && str_contains($sql, 'from "journal_entry_lines" as "dn"')) {
+                    return [(object) ['bill_key' => self::INVOICE, 'debited' => '600.00']];
                 }
                 if (str_contains($sql, 'from "journal_entry_lines" as "dn"') || str_contains($sql, 'from "stock_ledger_entries" as "returned"')) {
                     return [];

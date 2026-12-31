@@ -102,6 +102,12 @@ final class GeneralLedgerReport
                     $delta = $line['side'] === 'credit' ? $amount : $amount->negated();
                     $billTotals[$billKey]['billed'] = $billTotals[$billKey]['billed']->plus($delta)->toScale(2);
                     $totalBilled = $totalBilled->plus($delta)->toScale(2);
+                } elseif ($entry->sourceType === SupplierDebitNote::RECEIPT_ADJUSTMENT) {
+                    if ($entry->kind !== 'posting' || $line['side'] !== 'debit' || ! str_starts_with($entry->sourceId, $billKey.':')) {
+                        throw new DomainException('Invalid receipt adjustment.');
+                    }
+                    $billTotals[$billKey]['debited'] = $billTotals[$billKey]['debited']->plus($amount);
+                    $totalDebited = $totalDebited->plus($amount);
                 } elseif ($entry->sourceType === SupplierDebitNote::SOURCE) {
                     $delta = $line['side'] === 'debit' ? $amount : $amount->negated();
                     $billTotals[$billKey]['debited'] = $billTotals[$billKey]['debited']->plus($delta);

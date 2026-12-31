@@ -17,6 +17,8 @@ final class SupplierDebitNote
 {
     public const SOURCE = 'supplier_debit_note';
 
+    public const RECEIPT_ADJUSTMENT = 'supplier_receipt_adjustment';
+
     public function __construct(private Connection $connection) {}
 
     /** @param list<string> $keys
@@ -31,7 +33,7 @@ final class SupplierDebitNote
                 if ($through !== null) {
                     $join->where('undo.posting_date', '<=', $through);
                 }
-            })->where('note.source_type', self::SOURCE)->where('note.kind', 'posting')->whereNull('undo.id')
+            })->whereIn('note.source_type', [self::SOURCE, self::RECEIPT_ADJUSTMENT])->where('note.kind', 'posting')->whereNull('undo.id')
             ->when($through !== null, fn ($q) => $q->where('note.posting_date', '<=', $through))
             ->whereIn('dn.bill_key', $keys)->where('dn.side', 'debit')->groupBy('dn.bill_key')
             ->selectRaw('dn.bill_key, SUM(dn.amount_bdt) AS debited')->pluck('debited', 'bill_key')->all();
@@ -74,13 +76,14 @@ final class SupplierDebitNote
         $items = $this->connection->table('supplier_bill_allocation_lines as item')->useWritePdo()
             ->join('supplier_bill_draft_receipts as link', 'link.allocation_key', '=', 'item.allocation_key')
             ->join('supplier_bill_postings as p', 'p.bill_key', '=', 'link.bill_key')
+            ->leftJoin('goods_receipt_reversals as cancelled', 'cancelled.receipt_key', '=', 'item.receipt_key')
             ->join('trade_fulfilment_draft_lines as source', static function (JoinClause $join): void {
                 $join->on('source.draft_key', '=', 'item.receipt_key')->on('source.order_line_key', '=', 'item.order_line_key');
             })
             ->whereIn('item.receipt_key', $this->connection->table('supplier_bill_draft_receipts')->select('receipt_key')->whereIn('bill_key', $keys))
             ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('journal_entries as undo')->whereColumn('undo.reverses_entry_id', 'p.journal_entry_id'))
             ->orderBy('p.journal_entry_id')->orderBy('item.order_line_key')
-            ->get(['p.bill_key', 'item.receipt_key', 'item.order_line_key', 'item.quantity', 'item.unit_price_bdt', 'source.product_id']);
+            ->get(['p.bill_key', 'cancelled.receipt_key as cancelled_receipt', 'item.receipt_key', 'item.order_line_key', 'item.quantity', 'item.unit_price_bdt', 'source.product_id']);
         $prior = [];
         foreach ($this->connection->table('stock_ledger_entries as returned')->useWritePdo()
             ->join('trade_return_postings as t', fn ($join) => $join->whereRaw('t.return_key::text = returned.source_id'))
@@ -103,6 +106,9 @@ final class SupplierDebitNote
             $price = SupplierBillUnitPrice::decimal($item->unit_price_bdt);
             $used = BigDecimal::min($qty, $prior[$receipt][$line] ?? '0');
             $prior[$receipt][$line] = ($prior[$receipt][$line] ?? BigDecimal::zero())->minus($used);
+            if (isset($item->cancelled_receipt)) {
+                $used = $qty;
+            }
             $take = BigDecimal::zero();
             if ($receipt === $return->fulfilmentKey && isset($remaining[$line])) {
                 if ($products[$line] !== (int) $item->product_id) {
@@ -140,6 +146,42 @@ final class SupplierDebitNote
         $journal = PostedJournalEntry::posting(1, (string) Str::uuid(), self::SOURCE, $return->returnKey, $return->returnDate, $actor, $lines);
 
         return $plan->withDebitNote($journal, $writer->insert($journal, $now));
+    }
+
+    /** The caller holds the bill lock and has excluded other active settlements. */
+    public function receiptAdjustment(object $bill, PostedJournalEntry $original, string $receipt, string $date, int $actor): PostedJournalEntry
+    {
+        $rows = $this->connection->table('supplier_bill_draft_receipts as part')->useWritePdo()
+            ->join('supplier_bill_payables as payable', 'payable.bill_key', '=', 'part.bill_key')
+            ->leftJoin('supplier_bill_allocation_lines as item', static function (JoinClause $join): void {
+                $join->on('item.allocation_key', '=', 'part.allocation_key')->on('item.receipt_key', '=', 'part.receipt_key');
+            })
+            ->leftJoin('goods_receipt_reversals as cancelled', 'cancelled.receipt_key', '=', 'part.receipt_key')
+            ->where('part.bill_key', $bill->bill_key)
+            ->groupBy('part.receipt_key', 'cancelled.receipt_key', 'payable.goods_subtotal_bdt')
+            ->selectRaw('part.receipt_key, cancelled.receipt_key AS cancelled_receipt, payable.goods_subtotal_bdt,
+                CASE WHEN COUNT(*) = COUNT(item.unit_price_bdt) THEN SUM(item.quantity * item.unit_price_bdt) END AS gross')
+            ->get();
+        $gross = $before = $selected = BigDecimal::zero();
+        foreach ($rows as $row) {
+            if ($row->gross === null || ! BigDecimal::of($row->gross)->isPositive()) {
+                throw new DomainException('Incomplete receipt pricing.');
+            }
+            $gross = $gross->plus($row->gross);
+            if ($row->cancelled_receipt !== null) {
+                $before = $before->plus($row->gross);
+            } elseif ($row->receipt_key === $receipt) {
+                $selected = $selected->plus($row->gross);
+            }
+        }
+        if ($rows->count() < 2 || ! $selected->isPositive()
+            || $gross->toScale(2, RoundingMode::HalfUp)->compareTo($rows->first()->goods_subtotal_bdt) !== 0
+            || self::share($bill->payable_bdt, $before, $gross)->compareTo($this->totals([$bill->bill_key])[$bill->bill_key] ?? '0') !== 0) {
+            throw new DomainException('Shared bill allocations do not reconcile.');
+        }
+        $lines = self::allocate($bill, array_map(static fn (array $line): object => (object) $line, $original->lines), $before, $before->plus($selected), $gross);
+
+        return PostedJournalEntry::posting(1, (string) Str::uuid(), self::RECEIPT_ADJUSTMENT, $bill->bill_key.':'.$receipt, $date, $actor, $lines);
     }
 
     private static function share(string $amount, BigDecimal $quantity, BigDecimal $gross): BigDecimal

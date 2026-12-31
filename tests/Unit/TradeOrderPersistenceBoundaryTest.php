@@ -255,7 +255,7 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
 
     public function test_goods_receipt_reversal_is_atomic_and_refuses_dependent_transactions(): void
     {
-        foreach (['fresh', 'unbilled', 'replay', 'conflict', 'shared', 'settled', 'returned', 'later', 'short', 'tampered', 'closed', 'journal_failure', 'audit_failure', 'bad_stock', 'already_reversed'] as $case) {
+        foreach (['fresh', 'unbilled', 'replay', 'conflict', 'shared_unpriced', 'shared_mismatch', 'shared_draft', 'shared_missing', 'shared_settled', 'settled', 'returned', 'later', 'short', 'tampered', 'closed', 'journal_failure', 'audit_failure', 'bad_stock', 'already_reversed'] as $case) {
             [$service,$request,$trace] = $this->fulfilmentFixture(TradeOrderKind::Purchase, 'receipt_undo_'.$case);
             try {
                 $result = $service->reverseGoodsReceipt($request, self::ORDER, self::LINE, self::SECOND_LINE, 'Incorrect receipt');
@@ -281,6 +281,32 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
             }
             $this->assertSame([], $trace->unexpected);
             $this->assertSame(['accounting.journals.reverse', 'purchase.fulfilments.post', 'purchase.fulfilments.post', 'accounting.journals.reverse'], $trace->abilities);
+        }
+    }
+
+    public function test_shared_bill_reversal_only_debits_the_selected_receipt_and_preserves_later_receipts(): void
+    {
+        foreach (['shared', 'shared_last', 'shared_replay'] as $case) {
+            [$service,$request,$trace] = $this->fulfilmentFixture(TradeOrderKind::Purchase, 'receipt_undo_'.$case);
+            try {
+                $result = $service->reverseGoodsReceipt($request, self::ORDER, self::LINE, self::SECOND_LINE, 'Incorrect receipt');
+            } catch (RuntimeException $error) {
+                $this->fail($trace->failure ?? $error->getMessage());
+            }
+            $this->assertSame([self::BILL => 112], $result['journal_ids']);
+            if ($case === 'shared_replay') {
+                $this->assertTrue($result['replayed']);
+                $this->assertSame([], $trace->writes);
+
+                continue;
+            }
+            $this->assertFalse($result['replayed']);
+            $this->assertCount(4, $trace->writes);
+            $this->assertSame([210, '50.00', 'debit', 12, '50.00', null, 'credit', null], $trace->billCorrection);
+            $this->assertSame([self::BILL, 5], $trace->adjustmentScope);
+            $this->assertSame('5.000000', $trace->ledgerRows[0]['on_hand_after']);
+            $this->assertSame(self::LINE, $trace->ledgerRows[0]['source_id']);
+            $this->assertSame([], $trace->unexpected);
         }
     }
 
@@ -1785,10 +1811,10 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
                         return $case === 'later' ? [(object) ['id' => 8]] : [];
                     }
                     if (str_contains($sql, '"on_hand_after"')) {
-                        return [(object) ['on_hand_after' => $case === 'short' ? '0.000000' : '4.000000']];
+                        return [(object) ['on_hand_after' => $case === 'short' ? '0.000000' : (str_starts_with($case, 'shared') ? '6.000000' : '4.000000')]];
                     }
                     $stock = [];
-                    foreach ($case === 'replay' ? ['goods_receipt', GoodsReceiptReversal::STOCK] : ['goods_receipt'] as $source) {
+                    foreach (in_array($case, ['replay', 'shared_replay'], true) ? ['goods_receipt', GoodsReceiptReversal::STOCK] : ['goods_receipt'] as $source) {
                         $intent = new StockPostingRequest($source === 'goods_receipt' ? StockMovementKind::Receipt : StockMovementKind::Issue, 9, 7, 2, $source, self::LINE, self::LINE, '1');
                         $stock[] = (object) [...$intent->identity(), 'id' => 7, 'warehouse_id' => 2, 'actor_id' => 9, 'product_id' => 7, 'quantity' => '1.000000', 'request_hash' => $case === 'bad_stock' ? 'bad' : $intent->fingerprint(), 'on_hand_before' => '3.000000', 'on_hand_after' => '4.000000'];
                     }
@@ -1796,7 +1822,7 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
                     return $stock;
                 }
                 if (str_contains($sql, 'from "goods_receipt_reversals"')) {
-                    return in_array($case, ['replay', 'conflict'], true) ? [(object) ['reversal_key' => self::SECOND_LINE, 'actor_id' => 9, 'posting_date' => '2026-12-21', 'reversal_reason' => $case === 'conflict' ? 'Other' : 'Incorrect receipt', 'journal_ids' => json_encode([self::BILL => 112])]] : [];
+                    return in_array($case, ['replay', 'conflict', 'shared_replay'], true) ? [(object) ['reversal_key' => self::SECOND_LINE, 'actor_id' => 9, 'posting_date' => '2026-12-21', 'reversal_reason' => $case === 'conflict' ? 'Other' : 'Incorrect receipt', 'journal_ids' => json_encode([self::BILL => 112])]] : [];
                 }
                 if (str_contains($sql, 'from "products"')) {
                     return [(object) ['id' => 7]];
@@ -1807,20 +1833,39 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
                 if (str_contains($sql, 'from "trade_return_postings"')) {
                     return $case === 'returned' ? [(object) ['return_key' => self::LINE]] : [];
                 }
+                if (str_contains($sql, 'from "supplier_bill_draft_receipts" as "part"')) {
+                    $this->assertContains(self::BILL, $bindings);
+
+                    return [
+                        (object) ['receipt_key' => self::LINE, 'gross' => $case === 'shared_unpriced' ? null : '50.000000', 'cancelled_receipt' => null, 'goods_subtotal_bdt' => $case === 'shared_mismatch' ? '149.99' : '150.00'],
+                        (object) ['receipt_key' => self::SECOND_RECEIPT, 'gross' => '100.00', 'cancelled_receipt' => in_array($case, ['shared_last', 'shared_missing'], true) ? self::SECOND_RECEIPT : null, 'goods_subtotal_bdt' => '150.00'],
+                    ];
+                }
+                if (str_contains($sql, 'from "journal_entry_lines" as "dn"')) {
+                    $this->assertContains('supplier_receipt_adjustment', $bindings);
+
+                    return $case === 'shared_last' ? [(object) ['bill_key' => self::BILL, 'debited' => '100.00']] : [];
+                }
                 if (str_contains($sql, 'from "supplier_bill_draft_receipts" as "link"')) {
                     return $case === 'unbilled' ? [] : [(object) ['bill_key' => self::BILL, 'supplier_id' => 5, 'warehouse_id' => 2]];
                 }
                 if (str_contains($sql, 'from "supplier_bill_draft_receipts"')) {
-                    return $case === 'shared' ? [(object) ['receipt_key' => self::SECOND_RECEIPT]] : [];
+                    return str_starts_with($case, 'shared') ? [(object) ['receipt_key' => self::SECOND_RECEIPT]] : [];
                 }
                 if (str_contains($sql, 'from "supplier_bill_postings"')) {
-                    return [(object) ['journal_entry_id' => 111, 'supplier_id' => 5, 'warehouse_id' => 2, 'posted_by' => 9, 'posting_date' => '2026-12-20', 'debit_account_id' => 12, 'payable_account_id' => 210, 'payable_bdt' => '150.00']];
+                    return $case === 'shared_draft' ? [] : [(object) ['bill_key' => self::BILL, 'journal_entry_id' => 111, 'supplier_id' => 5, 'warehouse_id' => 2, 'posted_by' => 9, 'posting_date' => '2026-12-20', 'debit_account_id' => 12, 'payable_account_id' => 210, 'payable_bdt' => '150.00']];
                 }
                 $journal = PostedJournalEntry::posting(111, self::ORDER, 'supplier_bill', self::BILL, '2026-12-20', 9, [
                     ['account_id' => 12, 'amount_bdt' => '150.00', 'side' => 'debit'],
                     ['account_id' => 210, 'amount_bdt' => '150.00', 'side' => 'credit', 'supplier_id' => 5, 'bill_key' => self::BILL],
                 ]);
                 if (str_contains($sql, 'from "journal_entries"')) {
+                    if ($case === 'shared_replay') {
+                        $this->assertContains('supplier_receipt_adjustment', $bindings);
+                        $this->assertContains(self::BILL.':'.self::LINE, $bindings);
+
+                        return [(object) ['id' => 112]];
+                    }
                     if (str_contains($sql, '"reverses_entry_id" =')) {
                         return $case === 'already_reversed' ? [(object) ['id' => 112]] : [];
                     }
@@ -1828,14 +1873,18 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
                     return [(object) ['id' => 111, 'posted_by' => 9, 'posting_date' => '2026-12-20', 'source_type' => 'supplier_bill', 'source_id' => self::BILL, 'entry_key' => self::ORDER, 'balanced_total_bdt' => '150.00', 'request_hash' => $case === 'tampered' ? 'bad' : $journal->fingerprint()]];
                 }
                 if (str_contains($sql, 'from "journal_entry_lines" as "ap"')) {
-                    return $case === 'settled' ? [(object) ['id' => 113]] : [];
+                    return in_array($case, ['settled', 'shared_settled'], true) ? [(object) ['id' => 113]] : [];
                 }
                 if (str_contains($sql, 'from "journal_entry_lines"')) {
                     return array_map(static fn (array $line): object => (object) $line, $journal->lines);
                 }
                 if (str_contains($sql, 'insert into "journal_entries"')) {
                     $trace->writes[] = $sql;
-                    $this->assertSame(['reversal', 111, 'Incorrect receipt', 'supplier_bill', self::BILL], array_slice($bindings, 1, 5));
+                    if (str_starts_with($case, 'shared')) {
+                        $this->assertSame(['posting', 'supplier_receipt_adjustment', self::BILL.':'.self::LINE], array_slice($bindings, 1, 3));
+                    } else {
+                        $this->assertSame(['reversal', 111, 'Incorrect receipt', 'supplier_bill', self::BILL], array_slice($bindings, 1, 5));
+                    }
 
                     return [(object) ['id' => 112]];
                 }
@@ -2037,6 +2086,7 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
         $connection->method('insert')->willReturnCallback(static function (string $sql, array $bindings) use ($trace, $mode, $submittedHeader): bool {
             $trace->writes[] = $sql;
             if (str_contains($sql, 'insert into "journal_entry_lines"')) {
+                $trace->adjustmentScope = [$bindings[2], $bindings[8]];
                 $trace->billCorrection = [$bindings[0], $bindings[1], $bindings[7], $bindings[9], $bindings[10], $bindings[11], $bindings[16], $bindings[17]];
 
                 return $mode !== 'receipt_undo_journal_failure';

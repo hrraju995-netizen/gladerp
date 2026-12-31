@@ -33,7 +33,11 @@
             <tbody>
                 @foreach($rows as $row)
                     <tr><th scope="row">{{ $row->receipt_key }}</th><td>{{ $row->order_key }}</td>
-                        <td><a href="{{ route('trade.fulfilment-drafts.bill-saved', ['kind' => 'purchase', 'order' => $row->order_key, 'draft' => $row->receipt_key, 'allocation_key' => $row->allocation_key], false) }}">{{ $row->allocation_key }}</a></td>
+                        @if(isset($receiptCorrections[$row->receipt_key]))
+                            <td>Receipt reversed on {{ $receiptCorrections[$row->receipt_key] }}</td>
+                        @else
+                            <td><a href="{{ route('trade.fulfilment-drafts.bill-saved', ['kind' => 'purchase', 'order' => $row->order_key, 'draft' => $row->receipt_key, 'allocation_key' => $row->allocation_key], false) }}">{{ $row->allocation_key }}</a></td>
+                        @endif
                         <td>{{ $row->unrounded_amount_bdt ?? 'Incomplete pricing' }}</td></tr>
                 @endforeach
             </tbody>
@@ -50,7 +54,9 @@
                 <tr>
                     <td>{{ $goods_subtotal_bdt ?? 'Incomplete pricing' }}</td>
                     <td>
-                        @if(($payable ?? null) !== null)
+                        @if(!empty($receiptCorrections))
+                            Original bill amounts are shown above. See the Supplier Statement for receipt adjustments and current outstanding amounts.
+                        @elseif(($payable ?? null) !== null)
                             Payable determined: <strong>{{ $payable->payable_bdt }} BDT</strong> (matches printed invoice total {{ $payable->printed_total_bdt }} BDT; no discount, VAT/tax, AIT, freight or other charges confirmed). Ledger posting is pending chart-of-accounts mapping and posting authorization.
                         @else
                             Payable not yet determined.

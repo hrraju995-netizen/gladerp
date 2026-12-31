@@ -11,6 +11,22 @@ use PHPUnit\Framework\TestCase;
 
 class StockValuationEngineTest extends TestCase
 {
+    public function test_removing_an_earlier_receipt_keeps_the_later_cost_layer(): void
+    {
+        $products = [10 => ['code' => 'A', 'name' => 'A', 'unit' => 'kg']];
+        $entries = [];
+        foreach (['goods_receipt', 'goods_receipt', 'goods_receipt_reversal', 'delivery'] as $index => $source) {
+            $entries[] = ['id' => $index + 1, 'source_type' => $source, 'source_id' => $index === 2 ? 'R0' : 'R'.$index, 'source_line' => 'L1', 'kind' => $index < 2 ? 'receipt' : 'issue',
+                'product_id' => 10, 'warehouse_id' => 1, 'quantity' => '1.000000', 'recorded_at' => '2026-12-01'];
+        }
+        foreach (InventoryCostingMethod::cases() as $method) {
+            $result = StockValuationEngine::evaluate($products, $entries, [1 => '10.00', 2 => '30.00'], $method);
+            $this->assertSame('10.00', $result['valued_movements'][2]['movement_value_bdt']);
+            $this->assertSame('30.00', $result['net_cogs_bdt']);
+            $this->assertSame('0.00', $result['closing_on_hand_value_bdt']);
+        }
+    }
+
     public function test_receipt_reversal_removes_the_original_layer_even_without_a_bill(): void
     {
         $products = [10 => ['code' => 'A', 'name' => 'A', 'unit' => 'kg']];

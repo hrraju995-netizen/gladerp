@@ -120,7 +120,7 @@ final class SupplierCredit
                 && $row->source_id === $key && $row->side === 'credit' && $amount->compareTo($bill['payable_bdt']) === 0) {
                 $found = true;
                 $balance = $balance->minus($amount);
-            } elseif (in_array($row->source_type, [SupplierDebitNote::SOURCE, 'supplier_payment', self::APPLICATION], true) && $row->side === 'debit') {
+            } elseif (in_array($row->source_type, [SupplierDebitNote::SOURCE, SupplierDebitNote::RECEIPT_ADJUSTMENT, 'supplier_payment', self::APPLICATION], true) && $row->side === 'debit') {
                 $balance = $balance->plus($amount);
                 if ($row->source_type === SupplierDebitNote::SOURCE && $row->entry_key === $note) {
                     $unused = $unused->plus($amount);

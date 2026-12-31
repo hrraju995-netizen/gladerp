@@ -94,6 +94,22 @@ class GeneralLedgerReportTest extends TestCase
 
         $accounts = $this->syntheticAccounts();
         $entries = [$capitalFunding, $billEntry, $paymentEntry];
+        $adjustment = PostedJournalEntry::posting(3, '30000000-0000-4000-8000-000000000003', 'supplier_receipt_adjustment', self::BILL.':'.self::PAYMENT, '2026-12-11', 9, [
+            ['account_id' => 201, 'side' => 'debit', 'amount_bdt' => '250.00', 'supplier_id' => 5, 'bill_key' => self::BILL],
+            ['account_id' => 103, 'side' => 'credit', 'amount_bdt' => '250.00'],
+        ]);
+        $shared = [$capitalFunding, $billEntry, $adjustment];
+        $statement = GeneralLedgerReport::supplierStatement(5, $accounts, $shared);
+        $this->assertSame('750.00', $statement['closing_payable_bdt']);
+        $this->assertSame([], $statement['supplier_credit_options']);
+        foreach (['2026-12-10' => '1000.00', '2026-12-11' => '750.00'] as $date => $amount) {
+            $this->assertSame($amount, GeneralLedgerReport::supplierPayableAging($date, $accounts, $shared)['total_outstanding_bdt']);
+        }
+        foreach ([103 => 'debit', 201 => 'credit'] as $account => $side) {
+            $ledger = GeneralLedgerReport::accountStatement($account, $accounts, $shared);
+            $this->assertSame($side, $ledger['closing_side']);
+            $this->assertSame('750.00', $ledger['closing_balance_bdt']);
+        }
         $correctedReceipt = [$capitalFunding, $billEntry, $billEntry->reverse(3, '20000000-0000-4000-8000-000000000003', '2026-12-11', 9, 'Incorrect receipt')];
         $this->assertSame('0.00', GeneralLedgerReport::supplierStatement(5, $accounts, $correctedReceipt)['closing_payable_bdt']);
         foreach (['2026-12-10' => '1000.00', '2026-12-11' => '0.00'] as $date => $due) {
