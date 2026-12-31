@@ -96,7 +96,17 @@ final class TradeReturnController
 
     public function reverseSalesReturn(Request $request, string $return): JsonResponse|RedirectResponse
     {
-        Gate::authorize('sales.returns.post');
+        return $this->reverseReturn($request, $return, TradeOrderKind::Sales);
+    }
+
+    public function reversePurchaseReturn(Request $request, string $return): JsonResponse|RedirectResponse
+    {
+        return $this->reverseReturn($request, $return, TradeOrderKind::Purchase);
+    }
+
+    private function reverseReturn(Request $request, string $return, TradeOrderKind $kind): JsonResponse|RedirectResponse
+    {
+        Gate::authorize($kind === TradeOrderKind::Purchase ? 'purchase.returns.post' : 'sales.returns.post');
         Gate::authorize('accounting.journals.reverse');
         $data = Validator::make(['return' => $return, 'payload' => $request->except('_token')], [
             'return' => TradeOrderInput::keyRules(),
@@ -105,8 +115,10 @@ final class TradeReturnController
             'payload.reason' => ['required', 'string', 'max:1000', 'not_regex:/[[:cntrl:]]/u'],
         ])->validate();
         $payload = $data['payload'];
-        $response = $this->respond(function (TradeReturnService $service) use ($request, $return, $payload): JsonResponse {
-            $result = $service->reverseSalesReturn($request, $return, $payload['reversal_key'], $payload['reason']);
+        $response = $this->respond(function (TradeReturnService $service) use ($request, $return, $payload, $kind): JsonResponse {
+            $result = $kind === TradeOrderKind::Purchase
+                ? $service->reversePurchaseReturn($request, $return, $payload['reversal_key'], $payload['reason'])
+                : $service->reverseSalesReturn($request, $return, $payload['reversal_key'], $payload['reason']);
 
             return new JsonResponse(['data' => $result], $result['replayed'] ? 200 : 201, ['Cache-Control' => 'no-store']);
         });
@@ -118,6 +130,11 @@ final class TradeReturnController
                 ->with('return_retry', ['return' => $return, 'key' => $payload['reversal_key']]);
         }
         $result = $response->getData(true)['data'];
+
+        if ($kind === TradeOrderKind::Purchase) {
+            return back()->with('return_status', 'Purchase return reversed. Stock restored.'
+                .($result['debit_note_reversal_id'] ? ' Debit note reversal journal #'.$result['debit_note_reversal_id'].': supplier payable restored.' : ' No debit note was posted.'));
+        }
 
         return back()->with('return_status', 'Sales return reversed in COGS journal #'.$result['cogs_reversal_id']
             .($result['credit_note_reversal_id'] ? ' and credit note journal #'.$result['credit_note_reversal_id'] : '').'.');

@@ -17,6 +17,9 @@ Route::middleware(['web', 'auth:web', 'account.active', 'auth.mfa'])
             ->whereUuid('delivery')
             ->name('sales.returns.report');
 
+        Route::post('purchase/returns/{return}/reverse', [TradeReturnController::class, 'reversePurchaseReturn'])
+            ->whereUuid('return')->name('purchase.returns.reverse');
+
         Route::post('sales/returns/{return}/reverse', [TradeReturnController::class, 'reverseSalesReturn'])
             ->whereUuid('return')->name('sales.returns.reverse');
     });

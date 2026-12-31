@@ -47,5 +47,6 @@
     "2026_12_23_000000_create_user_role_permissions.php": "0642e42c8da140331902e7efa38cfca19c549bcc4dfdcd2aeb9f8a9e8b2382ce",
     "2026_12_24_000000_create_stock_valuation_baselines.php": "5940a5d42a7f0e1b73b02d7a3f7d2fc6457b28b8676a389c3b37f980c294fef8",
     "2026_12_25_000000_add_commercial_charges_and_delivery_eligibility.php": "3d4e66dc70f2dc264b5d5290ee4e96440ad9c11afaacfb6d4ce41f8695527892",
-    "2026_12_27_000000_add_erp_profile_fields_to_customers_table.php": "3003c02681888073aadad21de0bb3a80b16e804b830539073ae1bb795e269424"
+    "2026_12_27_000000_add_erp_profile_fields_to_customers_table.php": "3003c02681888073aadad21de0bb3a80b16e804b830539073ae1bb795e269424",
+    "2026_12_31_232707_create_purchase_return_reversals_table.php": "e02b1a794968e061dd9b010829e2d89e4997cd41e795b08d1d7662a5ebd038a9"
 }

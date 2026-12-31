@@ -24,6 +24,12 @@ class StockValuationEngineTest extends TestCase
             $before = StockValuationEngine::evaluate($products, array_slice($entries, 0, 4), [1 => '10.00', 2 => '30.00'], $method);
             $this->assertSame('0.00', $before['net_cogs_bdt']);
             $this->assertSame('40.00', $before['closing_on_hand_value_bdt']);
+            $purchase = $entries;
+            $purchase[2]['source_type'] = 'purchase_return';
+            $purchase[3]['source_type'] = 'purchase_return_reversal';
+            $corrected = StockValuationEngine::evaluate($products, $purchase, [1 => '10.00', 2 => '30.00'], $method);
+            $this->assertSame('0.00', $corrected['purchase_return_outflow_bdt']);
+            $this->assertSame($method === InventoryCostingMethod::WeightedAverage ? '20.00' : '10.00', $corrected['net_cogs_bdt']);
             $after = StockValuationEngine::evaluate($products, $entries, [1 => '10.00', 2 => '30.00'], $method);
             $this->assertSame($method === InventoryCostingMethod::WeightedAverage ? '20.00' : '10.00', $after['net_cogs_bdt']);
         }

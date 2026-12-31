@@ -19,6 +19,7 @@ class TradeReturnPresentationTest extends TestCase
             'purchase.returns.update',
             'purchase.returns.review',
             'purchase.returns.post',
+            'purchase.returns.reverse',
             'sales.returns.report',
             'sales.returns.store',
             'sales.returns.update',
@@ -115,6 +116,14 @@ class TradeReturnPresentationTest extends TestCase
         Gate::define('accounting.journals.reverse', static fn (?object $user = null): bool => true);
         $form = view('preview.trade-return-summary', $salesData)->render();
         $this->assertStringContainsString(route('sales.returns.reverse', [$returnKey]), $form);
+        $purchaseData = array_replace($salesData, ['order_kind' => 'purchase']);
+        $this->assertSame($middleware, app('router')->getRoutes()->getByName('purchase.returns.reverse')->middleware());
+        $this->assertStringNotContainsString('Confirm full reversal', view('preview.trade-return-summary', $purchaseData)->render());
+        Gate::define('purchase.returns.post', static fn (?object $user = null): bool => true);
+        $purchaseForm = view('preview.trade-return-summary', $purchaseData)->render();
+        $this->assertStringContainsString(route('purchase.returns.reverse', [$returnKey]), $purchaseForm);
+        $this->assertStringNotContainsString(route('sales.returns.reverse', [$returnKey]), $purchaseForm);
+        $this->assertStringContainsString('Debit note reversal journal #123', $purchaseForm);
         $this->assertStringContainsString('name="reversal_key"', $form);
         $this->assertStringContainsString('name="reason" required', $form);
         $this->assertStringContainsString('name="_token"', $form);

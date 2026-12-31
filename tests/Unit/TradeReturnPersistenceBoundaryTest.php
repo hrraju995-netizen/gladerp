@@ -171,6 +171,54 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
 
     #[RunInSeparateProcess]
     #[PreserveGlobalState(false)]
+    public function test_reversed_purchase_return_stays_in_history_and_releases_quantities(): void
+    {
+        [$service, $request, $trace] = $this->returnFixture($this->approvedReturn(TradeOrderKind::Purchase), 'corrected_report');
+        $report = $service->fulfilmentReturnReport($request, TradeOrderKind::Purchase, self::ORDER, self::FULFILMENT);
+        $this->assertSame(0, $report['total_return_entries']);
+        $this->assertSame('10.000000', $report['lines'][0]['net_quantity']);
+        $this->assertSame([], $report['debit_notes']);
+        $this->assertSame(121, $report['reversals'][0]->id);
+        $this->assertSame([], $trace->writes);
+        $this->assertSame([], $trace->unexpected);
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function test_purchase_return_reversal_restores_stock_and_ap_once(): void
+    {
+        Carbon::setTestNow('2026-12-18 12:00:00');
+        $doc = $this->approvedReturn(TradeOrderKind::Purchase);
+        foreach (['fresh', 'replay', 'conflict', 'unbilled', 'missing', 'spent', 'later', 'consumed', 'short', 'tampered', 'partial', 'closed', 'failure', 'wrong_bill', 'audit_failure', 'dependent'] as $case) {
+            [$service, $request, $trace] = $this->returnFixture($doc, 'undo_purchase_'.$case);
+            try {
+                $result = $service->reversePurchaseReturn($request, self::RETURN_KEY, self::ORDER, 'Wrong return.');
+                $this->assertContains($case, ['fresh', 'unbilled', 'replay']);
+                $this->assertSame($case === 'replay', $result['replayed']);
+                $this->assertSame($case === 'unbilled' ? null : 121, $result['debit_note_reversal_id']);
+                $this->assertCount(match ($case) {
+                    'replay' => 0,'unbilled' => 2,default => 4
+                }, $trace->writes);
+                if ($case !== 'replay') {
+                    $this->assertSame(['4.000000', '6.500000'], $trace->beforeAfter);
+                    $this->assertStringContainsString('purchase_return_reversals', end($trace->writes));
+                }
+                if ($case === 'fresh') {
+                    $this->assertSame([210, '375.00', 5, self::INVOICE, 'credit', 12, '375.00', 'debit'], $trace->credit);
+                }
+            } catch (RuntimeException $error) {
+                $this->assertNotContains($case, ['fresh', 'unbilled', 'replay'], $case);
+                $this->assertCount(match ($case) {
+                    'failure' => 3,'audit_failure' => 4,default => 0
+                }, $trace->writes, $case);
+            }
+            $this->assertSame([], $trace->unexpected);
+            $this->assertSame(['accounting.journals.reverse', 'purchase.returns.post', 'purchase.returns.post', 'accounting.journals.reverse'], $trace->abilities);
+        }
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
     public function test_sales_return_reversal_is_atomic_scoped_and_replay_safe(): void
     {
         Carbon::setTestNow('2026-12-18 12:00:00');
@@ -427,6 +475,32 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
             if ($readPdo) {
                 $trace->unexpected[] = 'read replica';
             }
+            if ($mode === 'corrected_report') {
+                if (str_contains($sql, 'from "stock_ledger_entries" as "sle"')) {
+                    $this->assertContains('purchase_return_reversal', $bindings);
+                    $this->assertStringContainsString('"sle"."source_id" not in', $sql);
+
+                    return [];
+                }
+                if (str_contains($sql, 'from "trade_return_postings" as "t"')) {
+                    $this->assertContains(self::FULFILMENT, $bindings);
+                    $this->assertContains(self::ORDER, $bindings);
+                    $this->assertContains('purchase', $bindings);
+                    if (str_contains($sql, 'join "purchase_return_reversals"')) {
+                        return [(object) ['return_key' => self::RETURN_KEY, 'id' => 121, 'posting_date' => '2026-12-18', 'reversal_reason' => 'Wrong return.']];
+                    }
+                    $this->assertStringContainsString('not exists', $sql);
+
+                    return [];
+                }
+            }
+            $purchaseUndo = str_starts_with($mode, 'undo_purchase_');
+            if ($purchaseUndo) {
+                $mode = str_replace('undo_purchase_', 'undo_', $mode);
+            }
+            if (str_starts_with($sql, 'select') && str_contains($sql, 'from "purchase_return_reversals"') && ! str_contains($sql, 'stock_ledger_entries')) {
+                return in_array($mode, ['undo_replay', 'undo_conflict'], true) ? [(object) ['actor_id' => 9, 'reversal_key' => self::ORDER, 'posting_date' => '2026-12-18', 'journal_entry_id' => 121, 'reversal_reason' => $mode === 'undo_conflict' ? 'Other' : 'Wrong return.']] : [];
+            }
             if (str_starts_with($mode, 'purchase_')) {
                 $debit = PostedJournalEntry::posting(92, self::PRIOR_RETURN, 'supplier_debit_note', self::RETURN_KEY, '2026-12-11', 9, [
                     ['account_id' => 210, 'side' => 'debit', 'amount_bdt' => '375.00', 'supplier_id' => 5, 'bill_key' => self::INVOICE],
@@ -474,11 +548,33 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
                     ['account_id' => 113, 'amount_bdt' => '375.00', 'side' => 'credit', 'customer_id' => 5, 'invoice_key' => self::INVOICE],
                     ['account_id' => 410, 'amount_bdt' => '375.00', 'side' => 'debit'],
                 ]);
+                if ($purchaseUndo) {
+                    $note = PostedJournalEntry::posting(111, self::PRIOR_RETURN, 'supplier_debit_note', self::RETURN_KEY, '2026-12-11', 9, [
+                        ['account_id' => 210, 'side' => 'debit', 'amount_bdt' => '375.00', 'supplier_id' => 5, 'bill_key' => self::INVOICE],
+                        ['account_id' => 12, 'side' => 'credit', 'amount_bdt' => '375.00'],
+                    ]);
+                    if (str_contains($sql, 'from "supplier_bill_postings" as "bill"')) {
+                        return $mode === 'undo_missing' ? [(object) ['bill_key' => self::INVOICE]] : [];
+                    }
+                    if (str_contains($sql, 'from "supplier_bill_postings" as "p"')) {
+                        return $mode === 'undo_wrong_bill' ? [] : [(object) ['bill_key' => self::INVOICE]];
+                    }
+                    if (str_contains($sql, 'from "journal_entry_lines" as "balance"')) {
+                        return $mode === 'undo_dependent' ? [(object) ['bill_key' => self::INVOICE]] : [];
+                    }
+                    if (str_contains($sql, 'from "journal_entries" as "later"')) {
+                        return $mode === 'undo_later' ? [(object) ['id' => 114]] : [];
+                    }
+                    if (str_contains($sql, 'from "journal_entries" as "used"')) {
+                        $this->assertContains('supplier_credit_refund', $bindings);
+                        $this->assertContains('supplier_credit_application', $bindings);
+                    }
+                }
                 if (str_contains($sql, 'from "trade_return_postings" as "later"')) {
                     return $mode === 'undo_later' ? [(object) ['id' => 114]] : [];
                 }
                 if (str_contains($sql, 'from "trade_return_postings"')) {
-                    return [(object) ['actor_id' => 9, 'return_hash' => $activeDoc->workflow->contentHash, 'return_version' => 3]];
+                    return [(object) ['actor_id' => 9, 'recorded_at' => '2026-12-11 10:00:00', 'return_hash' => $activeDoc->workflow->contentHash, 'return_version' => 3]];
                 }
                 if (str_contains($sql, 'from "journal_entries" as "used"')) {
                     $this->assertContains(self::PRIOR_RETURN.':%', $bindings);
@@ -491,7 +587,7 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
                             return [];
                         }
                         $undo = $bindings[0] === 110 ? $cost->reverse(120, self::ORDER, '2026-12-18', 9, 'Wrong return.')
-                            : $note->reverse(121, self::FULFILMENT, '2026-12-18', 9, 'Wrong return.');
+                            : $note->reverse(121, $purchaseUndo ? self::ORDER : self::FULFILMENT, '2026-12-18', 9, 'Wrong return.');
 
                         return [(object) ['id' => $undo->entryId, 'entry_key' => $undo->entryKey, 'posting_date' => $undo->postingDate,
                             'posted_by' => 9, 'reversal_reason' => $mode === 'undo_conflict' ? 'Other' : 'Wrong return.', 'request_hash' => $undo->fingerprint()]];
@@ -499,7 +595,7 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
 
                     return array_map(static fn ($j) => (object) ['id' => $j->entryId, 'source_type' => $j->sourceType, 'source_id' => self::RETURN_KEY,
                         'entry_key' => $j->entryKey, 'posted_by' => 9, 'posting_date' => $j->postingDate, 'balanced_total_bdt' => $j->balancedTotalBdt,
-                        'request_hash' => $mode === 'undo_tampered' ? 'bad' : $j->fingerprint()], $mode === 'undo_unbilled' ? [$cost] : [$cost, $note]);
+                        'request_hash' => $mode === 'undo_tampered' ? 'bad' : $j->fingerprint()], $purchaseUndo ? (in_array($mode, ['undo_unbilled', 'undo_missing'], true) ? [] : [$note]) : ($mode === 'undo_unbilled' ? [$cost] : [$cost, $note]));
                 }
                 if (str_contains($sql, 'from "journal_entry_lines"')) {
                     return array_map(static fn (array $line): object => (object) $line, ($bindings[0] === 110 ? $cost : $note)->lines);
@@ -512,6 +608,15 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
                         return $mode === 'undo_consumed' ? [(object) ['id' => 710]] : [];
                     }
                     $common = ['source_line' => self::LINE_1, 'quantity' => '2.500000', 'actor_id' => 9, 'warehouse_id' => 1, 'product_id' => 10];
+                    if ($purchaseUndo) {
+                        $rows = [(object) ($common + ['id' => 701, 'source_type' => 'purchase_return', 'kind' => 'issue', 'on_hand_before' => '6.500000', 'on_hand_after' => '4.000000', 'request_hash' => $postingFingerprint])];
+                        if (in_array($mode, ['undo_replay', 'undo_conflict', 'undo_partial'], true)) {
+                            $receipt = new StockPostingRequest(StockMovementKind::Receipt, 9, 10, 1, 'purchase_return_reversal', self::RETURN_KEY, self::LINE_1, '2.500000');
+                            $rows[] = (object) ($common + ['id' => 702, 'source_type' => $receipt->sourceType, 'kind' => 'receipt', 'request_hash' => $receipt->fingerprint()]);
+                        }
+
+                        return $rows;
+                    }
                     $rows = [(object) ($common + ['id' => 701, 'source_type' => 'sales_return', 'kind' => 'receipt', 'request_hash' => $postingFingerprint])];
                     if ($mode === 'undo_replay') {
                         $issue = new StockPostingRequest(StockMovementKind::Issue, 9, 10, 1, 'sales_return_reversal', self::RETURN_KEY, self::LINE_1, '2.500000');
@@ -682,10 +787,8 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
             }
             if (str_contains($sql, 'from "trade_return_draft_lines"')) {
                 if (str_contains($sql, 'group by "item"."order_line_key"')) {
-                    if ($kind === TradeOrderKind::Sales) {
-                        $this->assertContains('sales_return_reversal', $bindings);
-                        $this->assertStringContainsString('not exists', $sql);
-                    }
+                    $this->assertContains($kind === TradeOrderKind::Sales ? 'sales_return_reversal' : 'purchase_return_reversal', $bindings);
+                    $this->assertStringContainsString('not exists', $sql);
 
                     return [];
                 }
@@ -793,6 +896,9 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
         });
         $connection->method('insert')->willReturnCallback(static function (string $sql, array $bindings) use ($trace, $mode): bool {
             $trace->writes[] = $sql;
+            if (str_contains($sql, 'insert into "purchase_return_reversals"')) {
+                return $mode !== 'undo_purchase_audit_failure';
+            }
             if (str_contains($sql, 'insert into "journal_entry_lines"')) {
                 if (in_array($bindings[0], [113, 210], true)) {
                     if ($mode === 'split') {
@@ -801,7 +907,7 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
                     $trace->credit = [$bindings[0], $bindings[1], $bindings[0] === 210 ? $bindings[8] : $bindings[3],
                         $bindings[0] === 210 ? $bindings[2] : $bindings[4], $bindings[7], $bindings[9], $bindings[10], $bindings[16]];
 
-                    return ! in_array($mode, ['credit_failure', 'undo_failure', 'purchase_failure'], true);
+                    return ! in_array($mode, ['credit_failure', 'undo_failure', 'purchase_failure', 'undo_purchase_failure'], true);
                 }
                 $trace->journal = [$bindings[0], $bindings[1], $bindings[7], $bindings[9], $bindings[10], $bindings[16]];
 
@@ -823,7 +929,7 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
         $policy = $this->createMock(StockPostingAuthorization::class);
 
         $finance = $this->createMock(FinancialPostingAuthorization::class);
-        if ($mode === 'undo_closed') {
+        if (in_array($mode, ['undo_closed', 'undo_purchase_closed'], true)) {
             $finance->expects($this->once())->method('authorizeJournalReversal')->willThrowException(new DomainException('Closed period'));
         }
 

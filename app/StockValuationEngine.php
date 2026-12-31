@@ -70,8 +70,9 @@ final class StockValuationEngine
         $returnLayers = [];
         $restore = [];
         foreach ($ordered as $movement) {
-            if ($movement['source_type'] === SalesDeliveryReversal::STOCK) {
-                $restore[$movement['source_id']][$movement['source_line']] = true;
+            if (in_array($movement['source_type'], [SalesDeliveryReversal::STOCK, PurchaseReturnReversal::STOCK], true)) {
+                $source = $movement['source_type'] === PurchaseReturnReversal::STOCK ? 'purchase_return' : 'delivery';
+                $restore[$source][$movement['source_id']][$movement['source_line']] = true;
             }
         }
 
@@ -110,22 +111,28 @@ final class StockValuationEngine
             $effectiveUnitCost = null;
             $isScopeWarehouse = $filterWarehouseId === null || $filterWarehouseId === $warehouseId;
 
-            if ($entry['source_type'] === SalesDeliveryReversal::STOCK) {
-                $saved = $restore[$entry['source_id']][$entry['source_line']] ?? null;
+            if (in_array($entry['source_type'], [SalesDeliveryReversal::STOCK, PurchaseReturnReversal::STOCK], true)) {
+                $purchase = $entry['source_type'] === PurchaseReturnReversal::STOCK;
+                $source = $purchase ? 'purchase_return' : 'delivery';
+                $saved = $restore[$source][$entry['source_id']][$entry['source_line']] ?? null;
                 if (! is_array($saved) || $kind !== StockMovementKind::Receipt || $saved['warehouse'] !== $warehouseId
                     || $saved['product'] !== $productId || $saved['qty'] !== $qty->decimal()
                     || $saved['pool']['qty']->decimal() !== $bucket['qty']->plus($qty)->decimal()) {
-                    throw new DomainException('Delivery reversal does not match the original issue.');
+                    throw new DomainException('Stock reversal does not match the original issue.');
                 }
                 $bucket = $saved['pool'];
                 $movementCost = $saved['cost'];
                 if ($movementCost !== null) {
                     $effectiveUnitCost = self::divideMoneyPerUnit($movementCost, $qty);
                     if ($isScopeWarehouse) {
-                        $grossCogs = $grossCogs->minus($movementCost);
+                        if ($purchase) {
+                            $purchaseReturnOutflow = $purchaseReturnOutflow->minus($movementCost);
+                        } else {
+                            $grossCogs = $grossCogs->minus($movementCost);
+                        }
                     }
                 }
-                unset($restore[$entry['source_id']][$entry['source_line']], $valuedDeliveryIssues[$saved['id']]);
+                unset($restore[$source][$entry['source_id']][$entry['source_line']], $valuedDeliveryIssues[$saved['id']]);
             } elseif ($kind === StockMovementKind::Opening || $kind === StockMovementKind::Receipt) {
                 $unitCost = self::resolveInboundUnitCost(
                     $entry,
@@ -240,9 +247,9 @@ final class StockValuationEngine
                     'remaining_value' => $movementCost,
                 ];
             } else {
-                $saveIssue = $entry['source_type'] === 'delivery' && isset($restore[$entry['source_id']][$entry['source_line']]);
+                $saveIssue = in_array($entry['source_type'], ['delivery', 'purchase_return'], true) && isset($restore[$entry['source_type']][$entry['source_id']][$entry['source_line']]);
                 if ($saveIssue) {
-                    $restore[$entry['source_id']][$entry['source_line']] = ['pool' => $bucket, 'warehouse' => $warehouseId,
+                    $restore[$entry['source_type']][$entry['source_id']][$entry['source_line']] = ['pool' => $bucket, 'warehouse' => $warehouseId,
                         'product' => $productId, 'qty' => $qty->decimal(), 'id' => $id, 'cost' => null];
                 }
                 // Outbound movement: issue or transfer_dispatch
@@ -275,7 +282,7 @@ final class StockValuationEngine
                         ];
                     } elseif ($entry['source_type'] === 'delivery') {
                         if ($saveIssue) {
-                            $restore[$entry['source_id']][$entry['source_line']]['cost'] = $movementCost;
+                            $restore[$entry['source_type']][$entry['source_id']][$entry['source_line']]['cost'] = $movementCost;
                         }
                         $valuedDeliveryIssues[$id] = [
                             'returned' => $zeroQty,
@@ -287,8 +294,13 @@ final class StockValuationEngine
                         if ($isScopeWarehouse) {
                             $grossCogs = $grossCogs->plus($movementCost);
                         }
-                    } elseif ($entry['source_type'] === 'purchase_return' && $isScopeWarehouse) {
-                        $purchaseReturnOutflow = $purchaseReturnOutflow->plus($movementCost);
+                    } elseif ($entry['source_type'] === 'purchase_return') {
+                        if ($saveIssue) {
+                            $restore[$entry['source_type']][$entry['source_id']][$entry['source_line']]['cost'] = $movementCost;
+                        }
+                        if ($isScopeWarehouse) {
+                            $purchaseReturnOutflow = $purchaseReturnOutflow->plus($movementCost);
+                        }
                     } elseif (in_array($entry['source_type'], ['stock_damage', 'stock_adjustment_out'], true) && $isScopeWarehouse) {
                         $adjustmentLoss = $adjustmentLoss->plus($movementCost);
                     }

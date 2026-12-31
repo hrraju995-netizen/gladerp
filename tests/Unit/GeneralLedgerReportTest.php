@@ -108,6 +108,17 @@ class GeneralLedgerReportTest extends TestCase
         $this->assertSame('-150.00', GeneralLedgerReport::supplierPayableAging('2026-12-12', $accounts, $afterReturn)['total_outstanding_bdt']);
         $this->assertSame('debit', GeneralLedgerReport::accountStatement(201, $accounts, $afterReturn)['closing_side']);
         $this->assertSame('150.00', $adjusted['supplier_credit_options'][0]['available_bdt']);
+        $cancelled = [...$afterReturn, $debit->reverse(5, '20000000-0000-4000-8000-000000000005', '2026-12-13', 9, 'Wrong return.')];
+        $reinstated = GeneralLedgerReport::supplierStatement(5, $accounts, $cancelled);
+        $this->assertSame([], $reinstated['supplier_credit_options']);
+        $this->assertSame('0.00', $reinstated['total_debited_bdt']);
+        $this->assertSame($supplierStatement['closing_payable_bdt'], $reinstated['closing_payable_bdt']);
+        foreach (['2026-12-12' => '-150.00', '2026-12-13' => '750.00'] as $date => $due) {
+            $this->assertSame($due, GeneralLedgerReport::supplierPayableAging($date, $accounts, $cancelled)['total_outstanding_bdt']);
+        }
+        foreach ([201, $debit->lines[1]['account_id']] as $account) {
+            $this->assertSame(GeneralLedgerReport::accountStatement($account, $accounts, $entries)['closing_balance_bdt'], GeneralLedgerReport::accountStatement($account, $accounts, $cancelled)['closing_balance_bdt']);
+        }
         $refundKey = '10000000-0000-4000-8000-000000000005';
         $refund = PostedJournalEntry::posting(5, $refundKey, 'supplier_credit_refund', $debit->entryKey.':'.$refundKey, '2026-12-13', 9, [
             ['account_id' => 102, 'side' => 'debit', 'amount_bdt' => '40.00'],
