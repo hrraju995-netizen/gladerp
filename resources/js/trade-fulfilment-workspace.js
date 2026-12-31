@@ -76,7 +76,29 @@ document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
     const reason = find('[data-return-reason]');
     const returnNotice = find('[data-fulfil-last-return]');
     const postingNotice = find('[data-fulfil-posting-status]');
-    const showPostingRecord = (recorded) => {
+    const correction = find('[data-reverse-receipt]');
+    const reverseForm = correction?.querySelector('form');
+    reverseForm?.addEventListener('submit', (event) => {
+        if (busy || pending || dirty() || correction.hidden || reverseForm.dataset.receipt !== current?.draft_key) {
+            event.preventDefault();
+            message('Reload the posted receipt before reversing.');
+        }
+    });
+    const showPostingRecord = (recorded, reversal = null) => {
+        if (reverseForm) {
+            correction.open = false;
+            correction.hidden = recorded !== true || !validKey(current?.draft_key) || !!reversal;
+            reverseForm.reset();
+            reverseForm.removeAttribute('action');
+            delete reverseForm.dataset.receipt;
+            if (!correction.hidden) {
+                const key = current.draft_key;
+                reverseForm.dataset.receipt = key;
+                reverseForm.action = reverseForm.dataset.action.replace('__receipt__', key);
+                reverseForm.elements.reversal_key.value = reverseForm.dataset.retryReceipt === key && validKey(reverseForm.dataset.retryKey)
+                    ? reverseForm.dataset.retryKey : crypto.randomUUID();
+            }
+        }
         const link = find('[data-fulfil-bill-link]');
         if (link) {
             link.hidden = recorded !== true || !validKey(current?.draft_key);
@@ -85,7 +107,7 @@ document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
         }
         if (!postingNotice) return;
         postingNotice.hidden = typeof recorded !== 'boolean';
-        postingNotice.textContent = postingNotice.hidden ? '' : recorded
+        postingNotice.textContent = reversal ? `Receipt reversed. Reason: ${reversal}` : postingNotice.hidden ? '' : recorded
             ? 'Stock posting recorded for this receipt version.'
             : 'No stock posting record found for this receipt.';
     };
@@ -230,8 +252,8 @@ document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
                 throw new RequestFailure('Unexpected posting status. Reload the document.');
             }
             pending = null; display(result.data);
-            postingRecorded = result.posting_recorded === true;
-            showPostingRecord(result.posting_recorded);
+            postingRecorded = result.posting_recorded === true || !!result.receipt_reversal;
+            showPostingRecord(result.posting_recorded, result.receipt_reversal);
             showLastReturn(entry);
             status.textContent = 'Current draft loaded. This confirms its present state, not which earlier request succeeded.';
         } catch (failure) {

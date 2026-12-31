@@ -20,7 +20,7 @@ final class StockPostingService
         if (in_array($request->sourceType, ['purchase_return', PurchaseReturnReversal::STOCK, 'sales_return', SalesReturnReversal::STOCK, SalesDeliveryReversal::STOCK], true)) {
             throw new DomainException('Returns require atomic document posting.');
         }
-        if ($request->sourceType === 'goods_receipt') {
+        if (in_array($request->sourceType, ['goods_receipt', GoodsReceiptReversal::STOCK], true)) {
             throw new DomainException('Goods Receipts require atomic document posting.');
         }
         if ($this->connection->transactionLevel() !== 0) {

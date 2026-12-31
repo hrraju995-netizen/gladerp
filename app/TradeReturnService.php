@@ -728,6 +728,7 @@ final class TradeReturnService
 
         $posting = $kind === TradeOrderKind::Purchase
             ? $this->connection->table('goods_receipt_postings')->useWritePdo()
+                ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('goods_receipt_reversals as undo')->whereColumn('undo.receipt_key', 'goods_receipt_postings.receipt_key'))
                 ->where('receipt_key', $fulfilmentKey)->where('order_key', $orderKey)->lockForUpdate()->first(['receipt_version'])
             : $this->connection->table('sales_delivery_postings')->useWritePdo()
                 ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('stock_ledger_entries as undo')

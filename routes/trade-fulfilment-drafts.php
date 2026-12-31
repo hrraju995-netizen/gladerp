@@ -4,6 +4,10 @@ use App\Http\AuthenticationJsonResponse;
 use App\Http\TradeFulfilmentDraftController;
 use Illuminate\Support\Facades\Route;
 
+Route::post('purchase/orders/{order}/receipts/{receipt}/reverse', [TradeFulfilmentDraftController::class, 'reverseReceipt'])
+    ->middleware(['web', 'auth:web', 'account.active', 'auth.mfa'])
+    ->whereUuid('order')->whereUuid('receipt')->name('purchase.receipts.reverse');
+
 Route::post('sales/orders/{order}/deliveries/{delivery}/reverse', [TradeFulfilmentDraftController::class, 'reverseDelivery'])
     ->middleware(['web', 'auth:web', 'account.active', 'auth.mfa'])
     ->whereUuid('order')->whereUuid('delivery')->name('sales.deliveries.reverse');

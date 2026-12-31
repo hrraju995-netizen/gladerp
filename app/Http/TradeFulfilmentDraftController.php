@@ -38,6 +38,26 @@ final class TradeFulfilmentDraftController
         ));
     }
 
+    public function reverseReceipt(Request $request, string $order, string $receipt): JsonResponse|RedirectResponse
+    {
+        Gate::authorize('purchase.fulfilments.post');
+        Gate::authorize('accounting.journals.reverse');
+        $this->keys($order, $receipt);
+        $payload = $request->validate(['reversal_key' => TradeOrderInput::keyRules(), 'reason' => ['required', 'string', 'max:1000', 'not_regex:/[[:cntrl:]]/u']]);
+        try {
+            $result = app(TradeFulfilmentDraftService::class)->reverseGoodsReceipt($request, $order, $receipt, $payload['reversal_key'], $payload['reason']);
+        } catch (DomainException|RuntimeException) {
+            $message = 'Receipt reversal not confirmed. Check shared bills, payments, returns, later stock movements and the accounting period.';
+
+            return $request->expectsJson() ? response()->json(['message' => $message], 409)
+                : back()->withErrors(['reversal' => $message])->with('receipt_retry', ['receipt' => $receipt, 'key' => $payload['reversal_key']]);
+        }
+        $ids = array_values($result['journal_ids']);
+
+        return $request->expectsJson() ? response()->json(['data' => $result], $result['replayed'] ? 200 : 201, ['Cache-Control' => 'no-store'])
+            : back()->with('receipt_status', 'Goods Receipt '.$receipt.' reversed. Stock removed.'.($ids ? ' Supplier bill reversal journals #'.implode(', #', $ids) : ' No active posted bill.'));
+    }
+
     public function reverseDelivery(Request $request, string $order, string $delivery): JsonResponse|RedirectResponse
     {
         Gate::authorize('sales.fulfilments.post');
@@ -126,7 +146,7 @@ final class TradeFulfilmentDraftController
             $details = $service->loadDetails($request, $type, $order, $draft);
 
             return new JsonResponse(['data' => TradeFulfilmentInput::present($details['document']),
-                'last_return' => $details['last_return'], 'posting_recorded' => $details['posting_recorded']],
+                'last_return' => $details['last_return'], 'posting_recorded' => $details['posting_recorded'], 'receipt_reversal' => $details['receipt_reversal'] ?? null],
                 200, ['Cache-Control' => 'no-store']);
         });
     }

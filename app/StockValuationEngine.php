@@ -68,8 +68,11 @@ final class StockValuationEngine
         /** @var array<int, array{qty: StockQuantity, value: BigDecimal, unit_cost: string, returned: StockQuantity, reversed: BigDecimal}> $valuedDeliveryIssues */
         $valuedDeliveryIssues = [];
         $returnLayers = [];
-        $restore = [];
+        $restore = $receiptLayers = [];
         foreach ($ordered as $movement) {
+            if ($movement['source_type'] === GoodsReceiptReversal::STOCK) {
+                $receiptLayers[$movement['source_id']][$movement['source_line']] = true;
+            }
             if (in_array($movement['source_type'], [SalesDeliveryReversal::STOCK, PurchaseReturnReversal::STOCK], true)) {
                 $source = $movement['source_type'] === PurchaseReturnReversal::STOCK ? 'purchase_return' : 'delivery';
                 $restore[$source][$movement['source_id']][$movement['source_line']] = true;
@@ -111,7 +114,30 @@ final class StockValuationEngine
             $effectiveUnitCost = null;
             $isScopeWarehouse = $filterWarehouseId === null || $filterWarehouseId === $warehouseId;
 
-            if (in_array($entry['source_type'], [SalesDeliveryReversal::STOCK, PurchaseReturnReversal::STOCK], true)) {
+            $saveReceipt = $entry['source_type'] === 'goods_receipt' && isset($receiptLayers[$entry['source_id']][$entry['source_line']]);
+            if ($saveReceipt) {
+                $receiptLayers[$entry['source_id']][$entry['source_line']] = [
+                    'pool' => $bucket, 'warehouse' => $warehouseId, 'product' => $productId, 'qty' => $qty->decimal(),
+                    'incomplete' => isset($incompleteBuckets[$warehouseId][$productId]), 'cost' => null,
+                ];
+            }
+            if ($entry['source_type'] === GoodsReceiptReversal::STOCK) {
+                $saved = $receiptLayers[$entry['source_id']][$entry['source_line']] ?? null;
+                if (! is_array($saved) || $kind !== StockMovementKind::Issue || $saved['warehouse'] !== $warehouseId
+                    || $saved['product'] !== $productId || $saved['qty'] !== $qty->decimal()
+                    || $saved['pool']['qty']->decimal() !== $bucket['qty']->minus($qty)->decimal()) {
+                    throw new DomainException('Receipt correction does not match the original stock.');
+                }
+                $bucket = $saved['pool'];
+                $movementCost = $saved['cost'];
+                if ($movementCost !== null) {
+                    $effectiveUnitCost = self::divideMoneyPerUnit($movementCost, $qty);
+                }
+                if (! $saved['incomplete']) {
+                    unset($incompleteBuckets[$warehouseId][$productId]);
+                }
+                unset($receiptLayers[$entry['source_id']][$entry['source_line']]);
+            } elseif (in_array($entry['source_type'], [SalesDeliveryReversal::STOCK, PurchaseReturnReversal::STOCK], true)) {
                 $purchase = $entry['source_type'] === PurchaseReturnReversal::STOCK;
                 $source = $purchase ? 'purchase_return' : 'delivery';
                 $saved = $restore[$source][$entry['source_id']][$entry['source_line']] ?? null;
@@ -142,10 +168,12 @@ final class StockValuationEngine
                 );
 
                 if ($unitCost === null) {
-                    if ($strictCosting) {
+                    if ($strictCosting && ! $saveReceipt) {
                         throw new DomainException("Missing unit cost baseline for inbound stock ledger entry #{$id}.");
                     }
-                    $uncostedEntryIds[] = $id;
+                    if (! $saveReceipt) {
+                        $uncostedEntryIds[] = $id;
+                    }
                     $incompleteBuckets[$warehouseId][$productId] = true;
                     $bucket['qty'] = $bucket['qty']->plus($qty);
                 } else {
@@ -166,6 +194,9 @@ final class StockValuationEngine
                         $returnLayers[$entry['source_id']][$entry['source_line']] = [$id, $issueId, $movementCost, $qty, $warehouseId, $productId];
                     }
                     $effectiveUnitCost = $unitCost;
+                    if ($saveReceipt) {
+                        $receiptLayers[$entry['source_id']][$entry['source_line']]['cost'] = $movementCost;
+                    }
 
                     $bucket['qty'] = $bucket['qty']->plus($qty);
                     $bucket['pool_value'] = $bucket['pool_value']->plus($movementCost);

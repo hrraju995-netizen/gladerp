@@ -98,12 +98,14 @@ final class TradeFulfilmentDraftService
                 $totals = array_fill_keys(array_column($lines, 'order_line_key'), '0');
                 $orderReceipts = $this->connection->table('trade_fulfilment_drafts')->where('order_key', $orderKey)
                     ->where('order_kind', $kind->value)->selectRaw('draft_key::text');
-                foreach ($receipts->whereIn('source_id', $orderReceipts)->whereIn('source_line', array_keys($totals))
+                foreach ($receipts->whereNotIn('source_id', $this->connection->table('goods_receipt_reversals')->selectRaw('receipt_key::text'))
+                    ->whereIn('source_id', $orderReceipts)->whereIn('source_line', array_keys($totals))
                     ->groupBy('source_line')->selectRaw('source_line, SUM(quantity)::text AS total')->get() as $total) {
                     $totals[$total->source_line] = $total->total;
                 }
                 $plan = GoodsReceiptPostingPlan::prepare($order, $receipt, $expectedVersion, $actor, $totals, $hashes);
-                $audit = $this->connection->table('goods_receipt_postings')->useWritePdo()->where('receipt_key', $receiptKey)->first();
+                $audit = $this->connection->table('goods_receipt_postings')->useWritePdo()->where('receipt_key', $receiptKey)
+                    ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('goods_receipt_reversals as undo')->whereColumn('undo.receipt_key', 'goods_receipt_postings.receipt_key'))->first();
                 if ($plan->replayed) {
                     if (! $audit || $this->identity($audit->actor_id) !== $actor || $audit->order_key !== $orderKey
                         || $this->identity($audit->receipt_version) !== $expectedVersion || $audit->receipt_hash !== $receipt->request->fingerprint()) {
@@ -344,7 +346,8 @@ final class TradeFulfilmentDraftService
                     $posting = $this->connection->table('goods_receipt_postings')->select('receipt_key')
                         ->whereColumn('receipt_key', 'trade_fulfilment_drafts.draft_key')
                         ->whereColumn('goods_receipt_postings.order_key', 'trade_fulfilment_drafts.order_key')
-                        ->whereColumn('receipt_version', 'trade_fulfilment_drafts.version');
+                        ->whereColumn('receipt_version', 'trade_fulfilment_drafts.version')
+                        ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('goods_receipt_reversals as undo')->whereColumn('undo.receipt_key', 'goods_receipt_postings.receipt_key'));
                     $query->whereExists($posting);
                 }
                 $rows = $query->orderByDesc('created_at')->orderByDesc('draft_key')->offset(($page - 1) * 25)->limit(26)
@@ -479,6 +482,7 @@ final class TradeFulfilmentDraftService
     {
         return $this->connection->table('supplier_bill_allocations as a')->useWritePdo()
             ->join('goods_receipt_postings as p', 'p.receipt_key', '=', 'a.receipt_key')
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('goods_receipt_reversals as undo')->whereColumn('undo.receipt_key', 'p.receipt_key'))
             ->join('trade_order_documents as o', 'o.order_key', '=', 'p.order_key')
             ->join('trade_fulfilment_drafts as receipt', 'receipt.draft_key', '=', 'p.receipt_key')
             ->whereColumn('receipt.order_key', 'o.order_key')->whereColumn('receipt.order_kind', 'o.kind')
@@ -1092,6 +1096,23 @@ final class TradeFulfilmentDraftService
         return ['allocation_key' => $allocationKey, 'replayed' => $replayed, 'remaining_by_line' => $remaining];
     }
 
+    /** @return array{journal_ids:array<string,int>,replayed:bool} */
+    public function reverseGoodsReceipt(Request $request, string $orderKey, string $receiptKey, string $key, string $reason): array
+    {
+        $this->gate->forUser($request->user('web'))->authorize('accounting.journals.reverse');
+        if (! $this->postingAuthorization || ! $this->finance || ! preg_match(SupplierPaymentDocument::UUID_V4_PATTERN, $key)) {
+            throw new DomainException('Receipt reversal authorization and key required.');
+        }
+
+        return $this->withLockedDocument($request, TradeOrderKind::Purchase, $orderKey, $receiptKey, 'post',
+            function (TradeOrderDocument $order, TradeFulfilmentDraft $draft, int $actor) use ($request, $key, $reason): array {
+                $this->gate->forUser($request->user('web'))->authorize('accounting.journals.reverse');
+
+                return (new GoodsReceiptReversal($this->connection, $this->postingAuthorization, $this->finance))
+                    ->post($order, $draft, $actor, $key, trim($reason));
+            }, 'Goods Receipt reversal could not be confirmed.');
+    }
+
     /** @return array{journal_entry_id:int,replayed:bool} */
     public function reverseSalesDelivery(Request $request, string $orderKey, string $deliveryKey, string $key, string $reason): array
     {
@@ -1283,10 +1304,17 @@ final class TradeFulfilmentDraftService
         }
     }
 
-    private function postedReference(TradeOrderDocument $order, TradeFulfilmentDraft $document): ?SupplierBillReceiptReference
+    private function postedReference(TradeOrderDocument $order, TradeFulfilmentDraft $document, ?string &$reversal = null): ?SupplierBillReceiptReference
     {
         $posting = $this->connection->table('goods_receipt_postings')->useWritePdo()
-            ->where('receipt_key', $document->request->requestKey)->sharedLock()->first(['receipt_key', 'order_key', 'receipt_version', 'receipt_hash']);
+            ->where('receipt_key', $document->request->requestKey)->sharedLock()
+            ->select(['receipt_key', 'order_key', 'receipt_version', 'receipt_hash'])
+            ->selectSub($this->connection->table('goods_receipt_reversals as undo')
+                ->whereColumn('undo.receipt_key', 'goods_receipt_postings.receipt_key')->select('reversal_reason'), 'reversal_reason')->first();
+        $reversal = $posting->reversal_reason ?? null;
+        if ($reversal !== null) {
+            return null;
+        }
 
         return $posting === null ? null : SupplierBillReceiptReference::fromPosting($order, $document, $posting->receipt_key,
             $posting->order_key, $this->identity($posting->receipt_version), $posting->receipt_hash);
@@ -1309,12 +1337,12 @@ final class TradeFulfilmentDraftService
             }
         }
 
-        $postingRecorded = null;
+        $postingRecorded = $reversal = null;
         if ($order->kind === TradeOrderKind::Purchase && $document->state === OrderApprovalState::Approved) {
-            $postingRecorded = $this->postedReference($order, $document) !== null;
+            $postingRecorded = $this->postedReference($order, $document, $reversal) !== null;
         }
 
-        return ['document' => $document, 'last_return' => $lastReturn, 'posting_recorded' => $postingRecorded];
+        return ['document' => $document, 'last_return' => $lastReturn, 'posting_recorded' => $postingRecorded, 'receipt_reversal' => $reversal];
     }
 
     /** @param array<mixed> $lines */

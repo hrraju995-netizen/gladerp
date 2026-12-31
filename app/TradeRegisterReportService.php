@@ -234,6 +234,7 @@ final class TradeRegisterReportService
                     ? []
                     : $this->connection->table('journal_entries')->useWritePdo()
                         ->whereIn('reverses_entry_id', array_values(array_unique($journalIds)))
+                        ->when($kind === TradeOrderKind::Purchase, fn ($query) => $query->where('posting_date', '<=', $to))
                         ->pluck('reverses_entry_id')
                         ->map(fn (mixed $id): int => $this->identity($id))
                         ->all();

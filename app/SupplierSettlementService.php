@@ -56,6 +56,9 @@ final class SupplierSettlementService
                 $this->requireWarehouseAndPartyAccess($actor, $warehouseId, $supplierId);
 
                 $payable = $this->connection->table('supplier_bill_payables')->useWritePdo()
+                    ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('supplier_bill_draft_receipts as link')
+                        ->join('goods_receipt_reversals as cancelled', 'cancelled.receipt_key', '=', 'link.receipt_key')
+                        ->whereColumn('link.bill_key', 'supplier_bill_payables.bill_key'))
                     ->where('bill_key', $billKey)->where('supplier_id', $supplierId)->where('warehouse_id', $warehouseId)
                     ->lockForUpdate()->first([
                         'payable_bdt', 'printed_total_bdt', 'goods_subtotal_bdt', 'approved_bill_hash',

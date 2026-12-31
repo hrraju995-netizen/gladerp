@@ -94,6 +94,14 @@ class GeneralLedgerReportTest extends TestCase
 
         $accounts = $this->syntheticAccounts();
         $entries = [$capitalFunding, $billEntry, $paymentEntry];
+        $correctedReceipt = [$capitalFunding, $billEntry, $billEntry->reverse(3, '20000000-0000-4000-8000-000000000003', '2026-12-11', 9, 'Incorrect receipt')];
+        $this->assertSame('0.00', GeneralLedgerReport::supplierStatement(5, $accounts, $correctedReceipt)['closing_payable_bdt']);
+        foreach (['2026-12-10' => '1000.00', '2026-12-11' => '0.00'] as $date => $due) {
+            $this->assertSame($due, GeneralLedgerReport::supplierPayableAging($date, $accounts, $correctedReceipt)['total_outstanding_bdt']);
+        }
+        foreach ([103, 201] as $account) {
+            $this->assertSame('0.00', GeneralLedgerReport::accountStatement($account, $accounts, $correctedReceipt)['closing_balance_bdt']);
+        }
 
         $supplierStatement = GeneralLedgerReport::supplierStatement(5, $accounts, $entries);
         $debit = PostedJournalEntry::posting(4, '10000000-0000-4000-8000-000000000004', 'supplier_debit_note', self::BILL, '2026-12-12', 9, [

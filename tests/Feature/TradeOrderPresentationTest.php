@@ -235,6 +235,15 @@ class TradeOrderPresentationTest extends TestCase
         require base_path('routes/trade-fulfilment-drafts.php');
         app('router')->getRoutes()->refreshNameLookups();
         $orderKey = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        $receiptData = ['kind' => 'purchase', 'orderKey' => $orderKey, 'title' => 'Goods Receipt', 'endpoint' => '/trade/purchase/orders/'.$orderKey.'/fulfilment-drafts', 'permissions' => []];
+        Gate::define('purchase.fulfilments.post', static fn (?User $user): bool => true);
+        $this->assertStringNotContainsString('data-reverse-receipt', view('preview.trade-fulfilment-workspace', $receiptData)->render());
+        Gate::define('accounting.journals.reverse', static fn (?User $user): bool => true);
+        $receiptHtml = view('preview.trade-fulfilment-workspace', $receiptData)->render();
+        $this->assertStringContainsString('data-reverse-receipt hidden', $receiptHtml);
+        $this->assertStringContainsString(route('purchase.receipts.reverse', [$orderKey, '__receipt__'], false), $receiptHtml);
+        $this->assertStringContainsString('name="reversal_key"', $receiptHtml);
+        $this->assertSame(app('router')->getRoutes()->getByName('sales.deliveries.reverse')->middleware(), app('router')->getRoutes()->getByName('purchase.receipts.reverse')->middleware());
 
         foreach (['purchase', 'sales'] as $kind) {
             foreach ([false, true] as $orderView) {

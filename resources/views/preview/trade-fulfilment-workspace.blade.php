@@ -77,6 +77,29 @@
         <p data-fulfil-last-return hidden></p>
         @if($kind === 'purchase')<p data-fulfil-posting-status hidden></p>@endif
         @if($kind === 'purchase')
+            @if(session('receipt_status'))
+                <p role="status">{{ session('receipt_status') }}</p>
+            @endif
+            @if(isset($errors) && $errors->any())
+                <p role="alert">{{ $errors->first() }}</p>
+            @endif
+            @if(\Illuminate\Support\Facades\Route::has('purchase.receipts.reverse'))
+                @can('purchase.fulfilments.post')
+                    @can('accounting.journals.reverse')
+                        <details data-reverse-receipt hidden>
+                            <summary>Reverse Goods Receipt</summary>
+                            <p>This removes all received stock and reverses every active bill belonging only to this receipt. Resolve shared bills, payments and purchase returns first.</p>
+                            <form method="post" data-action="{{ route('purchase.receipts.reverse', [$orderKey, '__receipt__'], false) }}"
+                                  data-retry-receipt="{{ session('receipt_retry.receipt') }}" data-retry-key="{{ session('receipt_retry.key') }}">
+                                @csrf
+                                <input type="hidden" name="reversal_key">
+                                <label>Reason for reversal <input name="reason" required maxlength="1000"></label>
+                                <button type="submit">Confirm full receipt reversal</button>
+                            </form>
+                        </details>
+                    @endcan
+                @endcan
+            @endif
             @can('purchase.fulfilments.allocate_bill')
                 <a data-fulfil-bill-link hidden>Prepare supplier bill quantities</a>
             @endcan

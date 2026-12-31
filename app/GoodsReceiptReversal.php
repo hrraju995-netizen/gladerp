@@ -1,0 +1,194 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App;
+
+use DomainException;
+use Illuminate\Database\Connection;
+use Illuminate\Support\Str;
+use RuntimeException;
+
+/** Runs inside the locked order and fulfilment transaction. */
+final class GoodsReceiptReversal
+{
+    public const STOCK = 'goods_receipt_reversal';
+
+    public function __construct(private Connection $connection, private StockPostingAuthorization $stock, private FinancialPostingAuthorization $finance) {}
+
+    /** @return array{journal_ids:array<string,int>,replayed:bool} */
+    public function post(TradeOrderDocument $order, TradeFulfilmentDraft $draft, int $actor, string $key, string $reason): array
+    {
+        if ($this->connection->transactionLevel() < 1 || $order->kind !== TradeOrderKind::Purchase
+            || $draft->state !== OrderApprovalState::Approved || ! SupplierPaymentDocument::validReturnReason($reason)) {
+            throw new DomainException('An approved receipt and a reason are required.');
+        }
+        $receipt = $draft->request->requestKey;
+        $audit = $this->connection->table('goods_receipt_postings')->useWritePdo()
+            ->where('receipt_key', $receipt)->where('order_key', $order->orderKey)->lockForUpdate()->first();
+        if (! $audit || (int) $audit->receipt_version !== $draft->version || ! hash_equals($audit->receipt_hash, $draft->request->fingerprint())) {
+            throw new DomainException('Receipt posting mismatch.');
+        }
+        $prior = $this->connection->table('goods_receipt_reversals')->useWritePdo()
+            ->where('receipt_key', $receipt)->lockForUpdate()->first();
+        if ($prior && ($prior->reversal_key !== $key || $prior->reversal_reason !== $reason || (int) $prior->actor_id !== $actor)) {
+            throw new DomainException('Conflicting receipt reversal.');
+        }
+        $movements = $this->movements($order, $draft, (int) $audit->actor_id, $actor, $prior !== null);
+        if ($prior) {
+            $ids = json_decode($prior->journal_ids, true, 512, JSON_THROW_ON_ERROR);
+            foreach ($ids as $bill => $id) {
+                if (! $this->connection->table('journal_entries')->useWritePdo()->where('id', $id)
+                    ->where('kind', 'reversal')->where('source_type', 'supplier_bill')->where('source_id', $bill)
+                    ->where('posted_by', $actor)->where('posting_date', $prior->posting_date)->where('reversal_reason', $reason)->first(['id'])) {
+                    throw new DomainException('Missing bill correction.');
+                }
+            }
+
+            return ['journal_ids' => $ids, 'replayed' => true];
+        }
+        $date = now('Asia/Dhaka')->format('Y-m-d');
+        $locks = $this->connection->table('fiscal_period_locks')->useWritePdo()
+            ->where('start_date', '<=', $date)->where('end_date', '>=', $date)->sharedLock()->get(['start_date', 'end_date']);
+        FiscalPeriod::assertOpen($date, $locks);
+        if ($this->connection->table('trade_return_postings as t')->useWritePdo()
+            ->leftJoin('purchase_return_reversals as undo', 'undo.return_key', '=', 't.return_key')
+            ->where('t.fulfilment_key', $receipt)->where('t.order_kind', 'purchase')->whereNull('undo.return_key')->first(['t.return_key'])) {
+            throw new DomainException('Reverse purchase returns first.');
+        }
+        $writer = new SalesJournalWriter($this->connection);
+        $journals = $this->billJournals($order, $receipt, $writer);
+        foreach ($journals as $journal) {
+            $this->finance->authorizeJournalReversal($this->connection, $journal->entryId, $actor, $date, $reason);
+        }
+        $now = now('UTC');
+        foreach ($movements as $movement) {
+            if (! $this->connection->table('stock_ledger_entries')->insert([...$movement, 'recorded_at' => $now])) {
+                throw new RuntimeException('Receipt stock correction failed.');
+            }
+        }
+        $ids = [];
+        foreach ($journals as $bill => $journal) {
+            $ids[$bill] = $writer->insert($journal->reverse($journal->entryId + 1, (string) Str::uuid(), $date, $actor, $reason), $now);
+        }
+        if (! $this->connection->table('goods_receipt_reversals')->insert([
+            'receipt_key' => $receipt, 'reversal_key' => $key, 'actor_id' => $actor, 'posting_date' => $date,
+            'reversal_reason' => $reason, 'journal_ids' => json_encode($ids, JSON_THROW_ON_ERROR), 'recorded_at' => $now,
+        ])) {
+            throw new RuntimeException('Receipt reversal audit failed.');
+        }
+
+        return ['journal_ids' => $ids, 'replayed' => false];
+    }
+
+    /** @return array<string,PostedJournalEntry> */
+    private function billJournals(TradeOrderDocument $order, string $receipt, SalesJournalWriter $writer): array
+    {
+        $this->connection->table('supplier_bill_allocations')->useWritePdo()
+            ->where('receipt_key', $receipt)->orderBy('allocation_key')->lockForUpdate()->get(['allocation_key']);
+        $links = $this->connection->table('supplier_bill_draft_receipts as link')->useWritePdo()
+            ->join('supplier_bill_drafts as d', 'd.bill_key', '=', 'link.bill_key')
+            ->where('link.receipt_key', $receipt)->orderBy('d.bill_key')->lockForUpdate()->get(['d.bill_key', 'd.supplier_id', 'd.warehouse_id']);
+        $journals = [];
+        foreach ($links as $link) {
+            $bill = $link->bill_key;
+            if ((int) $link->supplier_id !== $order->partyId || (int) $link->warehouse_id !== $order->warehouseId) {
+                throw new DomainException('Supplier bill scope mismatch.');
+            }
+            $posting = $this->connection->table('supplier_bill_postings')->useWritePdo()->where('bill_key', $bill)->lockForUpdate()->first();
+            if ($posting && $this->connection->table('journal_entries')->useWritePdo()->where('reverses_entry_id', $posting->journal_entry_id)->first(['id'])) {
+                continue;
+            }
+            if ($this->connection->table('supplier_bill_draft_receipts')->useWritePdo()->where('bill_key', $bill)
+                ->where('receipt_key', '<>', $receipt)->first(['receipt_key'])) {
+                throw new DomainException('A shared supplier bill must be reconciled separately.');
+            }
+            if (! $posting) {
+                continue;
+            }
+            $row = $this->connection->table('journal_entries')->useWritePdo()->where('id', $posting->journal_entry_id)
+                ->where('kind', 'posting')->where('source_type', 'supplier_bill')->where('source_id', $bill)->lockForUpdate()->first();
+            if (! $row || (int) $posting->supplier_id !== $order->partyId || (int) $posting->warehouse_id !== $order->warehouseId
+                || $posting->posting_date !== $row->posting_date || (int) $posting->posted_by !== (int) $row->posted_by) {
+                throw new DomainException('Original bill journal mismatch.');
+            }
+            $journal = $writer->original($row);
+            $ap = $journal->lines[array_key_last($journal->lines)];
+            if ($ap['side'] !== 'credit' || $ap['supplier_id'] !== $order->partyId || $ap['bill_key'] !== $bill
+                || $ap['account_id'] !== (int) $posting->payable_account_id || $ap['amount_bdt'] !== $posting->payable_bdt
+                || $journal->lines[0]['account_id'] !== (int) $posting->debit_account_id || $journal->lines[0]['side'] !== 'debit') {
+                throw new DomainException('Supplier bill accounts mismatch.');
+            }
+            if ($this->connection->table('journal_entry_lines as ap')->useWritePdo()
+                ->join('journal_entries as j', 'j.id', '=', 'ap.journal_entry_id')
+                ->leftJoin('journal_entries as undo', 'undo.reverses_entry_id', '=', 'j.id')
+                ->where('ap.bill_key', $bill)->where('j.kind', 'posting')->where('j.id', '<>', $journal->entryId)
+                ->whereNull('undo.id')->first(['j.id'])) {
+                throw new DomainException('Reverse active supplier settlements first.');
+            }
+            $journals[$bill] = $journal;
+        }
+
+        return $journals;
+    }
+
+    /** @return list<array<string,mixed>> */
+    private function movements(TradeOrderDocument $order, TradeFulfilmentDraft $draft, int $postedBy, int $actor, bool $replay): array
+    {
+        $receipt = $draft->request->requestKey;
+        $lines = array_column($draft->request->lines, null, 'order_line_key');
+        $products = array_unique(array_column($lines, 'product_id'));
+        sort($products, SORT_NUMERIC);
+        foreach ($products as $product) {
+            if (! $this->connection->table('products')->useWritePdo()->where('id', $product)->where('is_active', true)->lockForUpdate()->first(['id'])) {
+                throw new DomainException('Receipt product unavailable.');
+            }
+        }
+        $ledger = $this->connection->table('stock_ledger_entries')->useWritePdo();
+        $rows = (clone $ledger)->where('source_id', $receipt)->whereIn('source_type', ['goods_receipt', self::STOCK])->orderByDesc('id')->lockForUpdate()->get();
+        $originals = $rows->where('source_type', 'goods_receipt');
+        $issues = $rows->where('source_type', self::STOCK)->keyBy('source_line');
+        if ($originals->count() !== count($lines) || $issues->count() !== ($replay ? count($lines) : 0) || $rows->count() !== $originals->count() + $issues->count()) {
+            throw new DomainException('Incomplete receipt ledger.');
+        }
+        $balances = $movements = [];
+        foreach ($originals as $row) {
+            $reference = $row->source_line;
+            $line = $lines[$reference] ?? throw new DomainException('Unexpected receipt line.');
+            unset($lines[$reference]);
+            $product = $line['product_id'];
+            $original = new StockPostingRequest(StockMovementKind::Receipt, $postedBy, $product, $order->warehouseId, 'goods_receipt', $receipt, $reference, $line['quantity']);
+            $issue = new StockPostingRequest(StockMovementKind::Issue, $actor, $product, $order->warehouseId, self::STOCK, $receipt, $reference, $line['quantity']);
+            $this->stock->authorize($this->connection, $issue);
+            foreach ($replay ? [[$row, $original], [$issues[$reference] ?? null, $issue]] : [[$row, $original]] as [$stored,$intent]) {
+                if (! $stored || $stored->kind !== $intent->kind->value || (int) $stored->warehouse_id !== $order->warehouseId
+                    || (int) $stored->product_id !== $product || (int) $stored->actor_id !== $intent->actorId
+                    || $stored->quantity !== $intent->quantity->decimal() || ! hash_equals($intent->fingerprint(), $stored->request_hash)) {
+                    throw new DomainException('Receipt stock mismatch.');
+                }
+            }
+            if ($replay) {
+                continue;
+            }
+            $history = (clone $ledger)->where('warehouse_id', $order->warehouseId)->where('product_id', $product);
+            if ((clone $history)->where('id', '>', $row->id)
+                ->whereNot(fn ($q) => $q->where('source_type', 'goods_receipt')->where('source_id', $receipt))
+                ->whereNot(fn ($q) => $q->whereIn('source_type', ['purchase_return', PurchaseReturnReversal::STOCK])
+                    ->whereIn('source_id', $this->connection->table('purchase_return_reversals')->selectRaw('return_key::text')))
+                ->whereNot(fn ($q) => $q->whereIn('source_type', ['goods_receipt', self::STOCK])
+                    ->whereIn('source_id', $this->connection->table('goods_receipt_reversals')->selectRaw('receipt_key::text')))
+                ->first(['id'])) {
+                throw new DomainException('Later stock movements require reconciliation.');
+            }
+            $before = $balances[$product] ?? StockQuantity::from($history->orderByDesc('id')->value('on_hand_after'), 18);
+            $after = $balances[$product] = $before->minus($issue->quantity);
+            if ($before->decimal() !== $row->on_hand_after || $after->decimal() !== $row->on_hand_before) {
+                throw new DomainException('Receipt balance mismatch.');
+            }
+            $movements[] = [...$issue->identity(), 'actor_id' => $actor, 'product_id' => $product, 'warehouse_id' => $order->warehouseId,
+                'quantity' => $issue->quantity->decimal(), 'request_hash' => $issue->fingerprint(), 'on_hand_before' => $before->decimal(), 'on_hand_after' => $after->decimal()];
+        }
+
+        return $movements;
+    }
+}
