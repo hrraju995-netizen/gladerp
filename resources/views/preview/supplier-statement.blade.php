@@ -11,8 +11,38 @@
             debit {{ $control_debit_bdt }} BDT · credit {{ $control_credit_bdt }} BDT · closing payable {{ $control_balance_bdt }} BDT.
         </p>
     @endisset
-    <p>Total posted bills: <strong>{{ $total_billed_bdt }} BDT</strong> · Debit notes <strong>{{ $total_debited_bdt ?? '0.00' }} BDT</strong> · Total settled: <strong>{{ $total_settled_bdt }} BDT</strong> · Closing payable: <strong>{{ $closing_payable_bdt }} BDT</strong></p>
+    <p>Total posted bills: <strong>{{ $total_billed_bdt }} BDT</strong> · Debit notes <strong>{{ $total_debited_bdt ?? '0.00' }} BDT</strong> · Refunds received <strong>{{ $total_refunded_bdt ?? '0.00' }} BDT</strong> · Total settled: <strong>{{ $total_settled_bdt }} BDT</strong> · Closing payable: <strong>{{ $closing_payable_bdt }} BDT</strong></p>
 
+    @if(session('supplier_credit_status'))
+        <p role="status">{{ session('supplier_credit_status') }}</p>
+    @endif
+    @if(isset($errors) && $errors->any())
+        <p role="alert">{{ $errors->first() }}</p>
+    @endif
+    @foreach($supplier_credit_options ?? [] as $option)
+        @php
+            $bill = $option['bill_key'];
+            $note = $option['debit_note_key'];
+            $available = $option['available_bdt'];
+        @endphp
+        @can('purchase.refunds.post')
+            @if(\Illuminate\Support\Facades\Route::has('purchase.debit-notes.refund'))
+                <details>
+                    <summary>Record supplier refund · {{ $available }} BDT available</summary>
+                    <p>Bill <code>{{ $bill }}</code> · Debit note <code>{{ $note }}</code></p>
+                    <form method="post" action="{{ route('purchase.debit-notes.refund', [$bill, $note]) }}">
+                        @csrf
+                        @php($retry = session('supplier_refund_retry'))
+                        <input type="hidden" name="refund_key" value="{{ ($retry['bill'] ?? null) === $bill && ($retry['note'] ?? null) === $note ? $retry['key'] : \Illuminate\Support\Str::uuid() }}">
+                        <input type="hidden" name="posting_date" value="{{ now('Asia/Dhaka')->format('Y-m-d') }}">
+                        <label>Received into <select name="method" required><option value="cash">Cash</option><option value="bank">Bank</option></select></label>
+                        <label>Amount received (BDT) <input type="number" name="amount_bdt" min="0.01" max="{{ $available }}" step="0.01" required></label>
+                        <button type="submit">Record refund received</button>
+                    </form>
+                </details>
+            @endif
+        @endcan
+    @endforeach
     @if(($total_debited_bdt ?? '0.00') !== '0.00')
         <p>Negative outstanding amounts represent credit due from the supplier.</p>
     @endif
@@ -24,6 +54,7 @@
                     <th scope="col">Supplier Bill</th>
                     <th scope="col">Posted payable (BDT)</th>
                     <th scope="col">Debit notes (BDT)</th>
+                    <th scope="col">Refunds received (BDT)</th>
                     <th scope="col">Settled (BDT)</th>
                     <th scope="col">Bill outstanding (BDT)</th>
                 </tr>
@@ -34,11 +65,12 @@
                         <th scope="row"><code>{{ $billKey }}</code></th>
                         <td>{{ $billSummary['billed_bdt'] }}</td>
                         <td>{{ $billSummary['debited_bdt'] ?? '0.00' }}</td>
+                        <td>{{ $billSummary['refunded_bdt'] ?? '0.00' }}</td>
                         <td>{{ $billSummary['settled_bdt'] }}</td>
                         <td>{{ $billSummary['outstanding_bdt'] }}</td>
                     </tr>
                 @empty
-                    <tr><td colspan="5">No posted bills or settlements recorded for this supplier.</td></tr>
+                    <tr><td colspan="6">No posted bills or settlements recorded for this supplier.</td></tr>
                 @endforelse
             </tbody>
         </table>
@@ -66,7 +98,7 @@
                         <th scope="row">#{{ $line['entry_id'] }} · <code>{{ $line['entry_key'] }}</code></th>
                         <td>{{ \Illuminate\Support\Carbon::parse($line['posting_date'])->format('d-m-Y') }}</td>
                         <td>
-                            {{ $line['source_type'] === 'supplier_debit_note' ? 'Supplier Debit Note' : ucfirst($line['kind']) }}
+                            {{ match ($line['source_type']) { 'supplier_debit_note' => 'Supplier Debit Note', 'supplier_credit_refund' => 'Supplier refund received', default => ucfirst($line['kind']) } }}
                             @if($line['reverses_entry_id'] !== null)
                                 (reverses #{{ $line['reverses_entry_id'] }})
                             @endif

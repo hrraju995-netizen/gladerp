@@ -212,6 +212,35 @@ final class SupplierSettlementController
         });
     }
 
+    public function refundDebitNote(Request $request, string $bill, string $note): JsonResponse|RedirectResponse
+    {
+        Gate::authorize('purchase.refunds.post');
+        $data = Validator::make(['bill' => $bill, 'note' => $note, 'payload' => $request->except('_token')], [
+            'bill' => TradeOrderInput::keyRules(),
+            'note' => TradeOrderInput::keyRules(),
+            'payload' => ['required', 'array:refund_key,method,amount_bdt,posting_date'],
+            'payload.refund_key' => TradeOrderInput::keyRules(),
+            'payload.method' => ['required', 'string', 'in:cash,bank'],
+            'payload.amount_bdt' => ['required', 'string', 'regex:'.SupplierPaymentDocument::AMOUNT_PATTERN],
+            'payload.posting_date' => ['required', 'string', 'date_format:Y-m-d'],
+        ])->validate()['payload'];
+
+        $response = $this->respond(function (SupplierSettlementService $service) use ($request, $bill, $note, $data): JsonResponse {
+            $result = $service->refundDebitNote($request, $bill, $note, $data['refund_key'], $data['method'], $data['amount_bdt'], $data['posting_date']);
+
+            return new JsonResponse(['data' => $result], $result['replayed'] ? 200 : 201, ['Cache-Control' => 'no-store']);
+        });
+        if ($request->expectsJson()) {
+            return $response;
+        }
+        if (! $response->isSuccessful()) {
+            return back()->withErrors(['refund' => 'Supplier refund not confirmed. Check the journal before retrying.'])
+                ->with('supplier_refund_retry', ['bill' => $bill, 'note' => $note, 'key' => $data['refund_key']]);
+        }
+
+        return back()->with('supplier_credit_status', 'Refund received in journal #'.$response->getData(true)['data']['journal_entry_id']);
+    }
+
     public function reverseCreditApplication(Request $request, string $entry, string $application): JsonResponse|RedirectResponse
     {
         return $this->reverse($request, $entry, null, $application);

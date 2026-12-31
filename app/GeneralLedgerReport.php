@@ -60,6 +60,8 @@ final class GeneralLedgerReport
         $runningPayable = BigDecimal::zero()->toScale(2);
         $totalBilled = BigDecimal::zero()->toScale(2);
         $totalDebited = BigDecimal::of('0.00');
+        $totalRefunded = BigDecimal::of('0.00');
+        $notes = $noteKeys = $options = [];
         $totalSettled = BigDecimal::zero()->toScale(2);
         $billTotals = [];
         $statementLines = [];
@@ -83,6 +85,7 @@ final class GeneralLedgerReport
                     $billTotals[$billKey] = [
                         'billed' => BigDecimal::zero()->toScale(2),
                         'debited' => BigDecimal::of('0.00'),
+                        'refunded' => BigDecimal::of('0.00'),
                         'settled' => BigDecimal::zero()->toScale(2),
                     ];
                 }
@@ -95,6 +98,17 @@ final class GeneralLedgerReport
                     $delta = $line['side'] === 'debit' ? $amount : $amount->negated();
                     $billTotals[$billKey]['debited'] = $billTotals[$billKey]['debited']->plus($delta);
                     $totalDebited = $totalDebited->plus($delta);
+                    if ($entry->kind === 'posting') {
+                        $noteKeys[$entry->entryId] = $entry->entryKey;
+                    }
+                    $note = $noteKeys[$entry->reversesEntryId ?? $entry->entryId] ?? throw new DomainException('Missing supplier debit note.');
+                    $notes[$billKey][$note] = ($notes[$billKey][$note] ?? BigDecimal::zero())->plus($delta);
+                } elseif ($entry->sourceType === SupplierCredit::REFUND) {
+                    $delta = $line['side'] === 'credit' ? $amount : $amount->negated();
+                    $billTotals[$billKey]['refunded'] = $billTotals[$billKey]['refunded']->plus($delta);
+                    $totalRefunded = $totalRefunded->plus($delta);
+                    $note = explode(':', $entry->sourceId, 2)[0];
+                    $notes[$billKey][$note] = ($notes[$billKey][$note] ?? BigDecimal::zero())->minus($delta);
                 } elseif ($entry->sourceType === 'supplier_payment') {
                     $delta = $line['side'] === 'debit' ? $amount : $amount->negated();
                     $billTotals[$billKey]['settled'] = $billTotals[$billKey]['settled']->plus($delta)->toScale(2);
@@ -127,13 +141,23 @@ final class GeneralLedgerReport
 
         $bills = [];
         foreach ($billTotals as $billKey => $totals) {
-            $outstanding = $totals['billed']->minus($totals['settled'])->minus($totals['debited'])->toScale(2);
+            $outstanding = $totals['billed']->minus($totals['settled'])->minus($totals['debited'])->plus($totals['refunded'])->toScale(2);
+            foreach ($notes[$billKey] ?? [] as $note => $unused) {
+                if ($unused->isNegative()) {
+                    throw new DomainException('Supplier credit exceeds the debit note.');
+                }
+                if ($unused->isPositive() && $outstanding->isNegative()) {
+                    $options[] = ['bill_key' => $billKey, 'debit_note_key' => $note,
+                        'available_bdt' => (string) BigDecimal::min($unused, $outstanding->abs())];
+                }
+            }
             if ($totals['settled']->compareTo($totals['billed']) > 0 || $totals['debited']->isNegative()
                 || $totals['debited']->compareTo($totals['billed']) > 0) {
                 throw new DomainException('Supplier bill settlements exceed posted bill payable.');
             }
             $bills[$billKey] = [
                 'billed_bdt' => (string) $totals['billed'],
+                ...($totals['refunded']->isZero() ? [] : ['refunded_bdt' => (string) $totals['refunded']]),
                 ...($totals['debited']->isZero() ? [] : ['debited_bdt' => (string) $totals['debited']]),
                 'settled_bdt' => (string) $totals['settled'],
                 'outstanding_bdt' => (string) $outstanding,
@@ -146,6 +170,8 @@ final class GeneralLedgerReport
             'bills' => $bills,
             'total_billed_bdt' => (string) $totalBilled,
             'total_debited_bdt' => (string) $totalDebited,
+            'total_refunded_bdt' => (string) $totalRefunded,
+            'supplier_credit_options' => $options,
             'total_settled_bdt' => (string) $totalSettled,
             'closing_payable_bdt' => (string) $runningPayable,
         ];

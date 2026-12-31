@@ -8,6 +8,9 @@ use Illuminate\Support\Facades\Route;
 /** Inactive: not loaded by bootstrap or providers; no posting permissions are granted. */
 Route::middleware(['web', 'auth:web', 'account.active', 'auth.mfa'])
     ->group(function (): void {
+        Route::post('purchase/supplier-bills/{bill}/debit-notes/{note}/refunds', [SupplierSettlementController::class, 'refundDebitNote'])
+            ->whereUuid('bill')->whereUuid('note')->name('purchase.debit-notes.refund');
+
         Route::get('accounting/suppliers/{supplier}/statement', [SupplierSettlementController::class, 'statement'])
             ->whereNumber('supplier')
             ->name('accounting.suppliers.statement');

@@ -549,7 +549,7 @@ final class SupplierSettlementService
                     throw new DomainException('Reversal date cannot precede the original posting date.');
                 }
 
-                if (in_array($originalRow->source_type, [SupplierDebitNote::SOURCE, CustomerCreditNote::SOURCE, SalesDeliveryCogs::RETURN_SOURCE, SalesDeliveryCogs::SOURCE], true)) {
+                if (in_array($originalRow->source_type, [SupplierCredit::REFUND, SupplierDebitNote::SOURCE, CustomerCreditNote::SOURCE, SalesDeliveryCogs::RETURN_SOURCE, SalesDeliveryCogs::SOURCE], true)) {
                     throw new DomainException('Return and cost journals require a linked correction.');
                 }
                 $creditLines = null;
@@ -585,6 +585,10 @@ final class SupplierSettlementService
                         throw new DomainException('Posted Supplier Payment link is missing.');
                     }
                     $this->requireWarehouseAssignment($actor, $this->identity($paymentPosting->warehouse_id));
+                    $credits = new SupplierCredit($this->connection);
+                    if ($credits->refunds([$paymentLookup->bill_key]) !== []) {
+                        throw new DomainException('Reconcile supplier credit before reversing the payment.');
+                    }
                 } elseif ($originalRow->source_type === 'sales_invoice') {
                     $invoicePosting = $this->connection->table('sales_invoice_postings')->useWritePdo()
                         ->where('invoice_key', $originalRow->source_id)->lockForUpdate()->first(['customer_id', 'warehouse_id', 'receivable_bdt']);
@@ -698,6 +702,21 @@ final class SupplierSettlementService
                 ];
             },
         );
+    }
+
+    /** @return array<string,string|bool> */
+    public function refundDebitNote(Request $request, string $bill, string $note, string $key, string $method, string $amount, string $date): array
+    {
+        $this->requireUuid($bill, $note, $key);
+        $amount = SupplierPaymentDocument::normalizeAmount($amount);
+        $date = SupplierPaymentDocument::validateCalendarDate($date);
+
+        return $this->inTransaction($request, 'purchase.refunds.post', 'Supplier refund not confirmed. Check the original key.',
+            function (int $actor) use ($bill, $note, $key, $method, $amount, $date): array {
+                $posted = $this->lockActivePostedBill($actor, $bill);
+
+                return (new SupplierCredit($this->connection))->refund($posted, $bill, $note, $key, $method, $amount, $date, $actor);
+            });
     }
 
     /**
@@ -973,7 +992,9 @@ final class SupplierSettlementService
         $billed = BigDecimal::of($postedPayableBdt)->toScale(2);
         $settled = $this->activeSettledAmountForBill($billKey);
         $debited = BigDecimal::of((new SupplierDebitNote($this->connection))->totals([$billKey])[$billKey] ?? '0.00');
-        $outstanding = $billed->minus($settled)->minus($debited)->toScale(2);
+        $credits = new SupplierCredit($this->connection);
+        $refunded = BigDecimal::of($credits->refunds([$billKey])[$billKey] ?? '0.00');
+        $outstanding = $billed->minus($settled)->minus($debited)->plus($refunded)->toScale(2);
         if ($settled->compareTo($billed) > 0 || $debited->compareTo($billed) > 0) {
             throw new DomainException('Posted settlements exceed the posted Supplier Bill payable.');
         }

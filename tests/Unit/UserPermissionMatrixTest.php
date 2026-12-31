@@ -32,6 +32,7 @@ class UserPermissionMatrixTest extends TestCase
             'purchase.fulfilments.allocate_bill',
             'purchase.bills.post',
             'purchase.payments.post',
+            'purchase.refunds.post',
             'sales.orders.approve',
             'sales.fulfilments.post',
             'sales.invoices.determine_receivable',
@@ -56,6 +57,8 @@ class UserPermissionMatrixTest extends TestCase
 
         $this->assertContains('sales.credit-notes.apply', ErpPermissionCatalog::baselineForRole(ErpRole::Accountant));
         $this->assertNotContains('sales.credit-notes.apply', ErpPermissionCatalog::baselineForRole(ErpRole::Auditor));
+        $this->assertContains('purchase.refunds.post', ErpPermissionCatalog::baselineForRole(ErpRole::Accountant));
+        $this->assertNotContains('purchase.refunds.post', ErpPermissionCatalog::baselineForRole(ErpRole::Auditor));
         $this->assertContains('sales.refunds.post', ErpPermissionCatalog::baselineForRole(ErpRole::Accountant));
         $this->assertNotContains('sales.refunds.post', ErpPermissionCatalog::baselineForRole(ErpRole::Auditor));
         $this->assertFalse(ErpPermissionCatalog::isKnown('wildcard.*'));

@@ -107,6 +107,18 @@ class GeneralLedgerReportTest extends TestCase
         $this->assertSame('750.00', GeneralLedgerReport::supplierPayableAging('2026-12-11', $accounts, $afterReturn)['total_outstanding_bdt']);
         $this->assertSame('-150.00', GeneralLedgerReport::supplierPayableAging('2026-12-12', $accounts, $afterReturn)['total_outstanding_bdt']);
         $this->assertSame('debit', GeneralLedgerReport::accountStatement(201, $accounts, $afterReturn)['closing_side']);
+        $this->assertSame('150.00', $adjusted['supplier_credit_options'][0]['available_bdt']);
+        $refundKey = '10000000-0000-4000-8000-000000000005';
+        $refund = PostedJournalEntry::posting(5, $refundKey, 'supplier_credit_refund', $debit->entryKey.':'.$refundKey, '2026-12-13', 9, [
+            ['account_id' => 102, 'side' => 'debit', 'amount_bdt' => '40.00'],
+            ['account_id' => 201, 'side' => 'credit', 'amount_bdt' => '40.00', 'supplier_id' => 5, 'bill_key' => self::BILL],
+        ]);
+        $afterRefund = [...$afterReturn, $refund];
+        $refunded = GeneralLedgerReport::supplierStatement(5, $accounts, $afterRefund);
+        $this->assertSame('110.00', $refunded['supplier_credit_options'][0]['available_bdt']);
+        $this->assertSame('40.00', $refunded['total_refunded_bdt']);
+        $this->assertSame('-110.00', GeneralLedgerReport::supplierPayableAging('2026-12-13', $accounts, $afterRefund)['total_outstanding_bdt']);
+        $this->assertSame('110.00', GeneralLedgerReport::accountStatement(201, $accounts, $afterRefund)['closing_balance_bdt']);
         $this->assertSame('1000.00', $supplierStatement['total_billed_bdt']);
         $this->assertSame('250.00', $supplierStatement['total_settled_bdt']);
         $this->assertSame('750.00', $supplierStatement['closing_payable_bdt']);

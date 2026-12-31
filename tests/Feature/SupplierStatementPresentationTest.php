@@ -364,6 +364,25 @@ class SupplierStatementPresentationTest extends TestCase
         $this->assertStringContainsString('name="_token"', $html);
     }
 
+    public function test_supplier_credit_forms_require_access_and_use_the_selected_bill_and_note(): void
+    {
+        $this->withoutVite();
+        require base_path('routes/supplier-settlements.php');
+        app('router')->getRoutes()->refreshNameLookups();
+        $bill = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        $note = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+        $data = ['supplier' => (object) ['id' => 5, 'code' => 'S5', 'name' => 'Supplier'],
+            'total_billed_bdt' => '1000.00', 'total_settled_bdt' => '250.00', 'closing_payable_bdt' => '-150.00',
+            'lines' => [], 'bills' => [], 'supplier_credit_options' => [['bill_key' => $bill, 'debit_note_key' => $note, 'available_bdt' => '150.00']]];
+        $this->assertStringNotContainsString('Record supplier refund', view('preview.supplier-statement', $data)->render());
+        Gate::define('purchase.refunds.post', static fn (?object $user = null): bool => true);
+        $html = view('preview.supplier-statement', $data)->render();
+        $this->assertStringContainsString(route('purchase.debit-notes.refund', [$bill, $note]), $html);
+        $this->assertStringContainsString('name="refund_key"', $html);
+        $this->assertStringContainsString('max="150.00"', $html);
+        $this->assertStringContainsString('name="_token"', $html);
+    }
+
     public function test_only_active_refunds_have_an_authorized_correction_form(): void
     {
         $this->withoutVite();
