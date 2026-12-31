@@ -59,6 +59,7 @@ final class GeneralLedgerReport
         $ordered = self::sortedEntries($entries);
         $runningPayable = BigDecimal::zero()->toScale(2);
         $totalBilled = BigDecimal::zero()->toScale(2);
+        $totalDebited = BigDecimal::of('0.00');
         $totalSettled = BigDecimal::zero()->toScale(2);
         $billTotals = [];
         $statementLines = [];
@@ -81,6 +82,7 @@ final class GeneralLedgerReport
                 if (! isset($billTotals[$billKey])) {
                     $billTotals[$billKey] = [
                         'billed' => BigDecimal::zero()->toScale(2),
+                        'debited' => BigDecimal::of('0.00'),
                         'settled' => BigDecimal::zero()->toScale(2),
                     ];
                 }
@@ -89,6 +91,10 @@ final class GeneralLedgerReport
                     $delta = $line['side'] === 'credit' ? $amount : $amount->negated();
                     $billTotals[$billKey]['billed'] = $billTotals[$billKey]['billed']->plus($delta)->toScale(2);
                     $totalBilled = $totalBilled->plus($delta)->toScale(2);
+                } elseif ($entry->sourceType === SupplierDebitNote::SOURCE) {
+                    $delta = $line['side'] === 'debit' ? $amount : $amount->negated();
+                    $billTotals[$billKey]['debited'] = $billTotals[$billKey]['debited']->plus($delta);
+                    $totalDebited = $totalDebited->plus($delta);
                 } elseif ($entry->sourceType === 'supplier_payment') {
                     $delta = $line['side'] === 'debit' ? $amount : $amount->negated();
                     $billTotals[$billKey]['settled'] = $billTotals[$billKey]['settled']->plus($delta)->toScale(2);
@@ -121,19 +127,17 @@ final class GeneralLedgerReport
 
         $bills = [];
         foreach ($billTotals as $billKey => $totals) {
-            $outstanding = $totals['billed']->minus($totals['settled'])->toScale(2);
-            if ($outstanding->isNegative()) {
+            $outstanding = $totals['billed']->minus($totals['settled'])->minus($totals['debited'])->toScale(2);
+            if ($totals['settled']->compareTo($totals['billed']) > 0 || $totals['debited']->isNegative()
+                || $totals['debited']->compareTo($totals['billed']) > 0) {
                 throw new DomainException('Supplier bill settlements exceed posted bill payable.');
             }
             $bills[$billKey] = [
                 'billed_bdt' => (string) $totals['billed'],
+                ...($totals['debited']->isZero() ? [] : ['debited_bdt' => (string) $totals['debited']]),
                 'settled_bdt' => (string) $totals['settled'],
                 'outstanding_bdt' => (string) $outstanding,
             ];
-        }
-
-        if ($runningPayable->isNegative()) {
-            throw new DomainException('Supplier closing payable cannot be negative without an advance workflow.');
         }
 
         return [
@@ -141,6 +145,7 @@ final class GeneralLedgerReport
             'lines' => $statementLines,
             'bills' => $bills,
             'total_billed_bdt' => (string) $totalBilled,
+            'total_debited_bdt' => (string) $totalDebited,
             'total_settled_bdt' => (string) $totalSettled,
             'closing_payable_bdt' => (string) $runningPayable,
         ];
@@ -927,7 +932,7 @@ final class GeneralLedgerReport
 
             foreach ($statement['bills'] as $billKey => $billSummary) {
                 $outstanding = BigDecimal::of($billSummary['outstanding_bdt'])->toScale(2);
-                if (! $outstanding->isPositive()) {
+                if ($outstanding->isZero()) {
                     continue;
                 }
                 $billDate = $billDates[$supplierId][$billKey] ?? null;

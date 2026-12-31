@@ -274,7 +274,7 @@ final class TradeReturnController
                         'cogs_reversed_bdt' => $plan->cogsReversedBdt,
                         'credit_note' => $plan->creditNote,
                         'cogs_journal_entry_id' => $plan->journalEntryId === null ? null : (string) $plan->journalEntryId,
-                    ] : []),
+                    ] : ['debit_note' => $plan->debitNote]),
                 ],
             ], $plan->replayed ? 200 : 201, ['Cache-Control' => 'no-store']);
         });

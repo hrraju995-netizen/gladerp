@@ -36,6 +36,7 @@ class TradeReturnPresentationTest extends TestCase
 
         $purchaseHtml = view('preview.trade-return-summary', [
             'order_kind' => 'purchase',
+            'debit_notes' => [(object) ['return_key' => $returnKey, 'entry_key' => $orderKey, 'id' => 71, 'bill_key' => $lineKey, 'amount_bdt' => '250.00']],
             'order_key' => $orderKey,
             'fulfilment_key' => $fulfilmentKey,
             'warehouse' => (object) ['id' => 1, 'code' => 'WH-DHAKA', 'name' => 'Dhaka Central'],
@@ -67,7 +68,7 @@ class TradeReturnPresentationTest extends TestCase
         $this->assertStringContainsString('SUP-001 — Shapla Traders', $purchaseHtml);
         $this->assertStringContainsString('7.500000', $purchaseHtml);
         $this->assertStringContainsString('partially_returned', $purchaseHtml);
-        $this->assertStringContainsString('deferred until Q21 accounting rules are explicitly approved', $purchaseHtml);
+        $this->assertStringContainsString('Journal #71', $purchaseHtml);
 
         require base_path('routes/trade-returns.php');
         app('router')->getRoutes()->refreshNameLookups();

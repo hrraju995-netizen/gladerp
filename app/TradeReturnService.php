@@ -470,7 +470,7 @@ final class TradeReturnService
                         ? (new SalesDeliveryCogs($this->connection, new StockValuationService($this->connection, $this->gate)))
                             ->replayReturn($plan, $returnKey, $actor)
                             ->withCreditNote((new CustomerCreditNote($this->connection))->record($return, $actor, now('UTC'), true))
-                        : $plan;
+                        : (new SupplierDebitNote($this->connection))->record($plan, $return, $actor, now('UTC'));
                 }
 
                 if ($audit !== null) {
@@ -535,7 +535,7 @@ final class TradeReturnService
                     ? (new SalesDeliveryCogs($this->connection, new StockValuationService($this->connection, $this->gate)))
                         ->postReturn($plan, $return, $fulfilledLines, $actor, $now)
                         ->withCreditNote((new CustomerCreditNote($this->connection))->record($return, $actor, $now, false))
-                    : $plan;
+                    : (new SupplierDebitNote($this->connection))->record($plan, $return, $actor, $now);
             },
             true,
         );
@@ -634,6 +634,15 @@ final class TradeReturnService
                 return [
                     'order_key' => $orderKey,
                     'fulfilment_key' => $fulfilmentKey,
+                    'debit_notes' => $kind === TradeOrderKind::Purchase
+                        ? $this->connection->table('trade_return_postings as t')->useWritePdo()
+                            ->join('journal_entries as n', fn ($join) => $join->whereRaw('t.return_key::text = n.source_id'))
+                            ->join('journal_entry_lines as ap', 'ap.journal_entry_id', '=', 'n.id')
+                            ->where('t.fulfilment_key', $fulfilmentKey)->where('t.order_key', $orderKey)
+                            ->where('t.warehouse_id', $warehouseId)->where('t.order_kind', 'purchase')
+                            ->where('n.kind', 'posting')->where('n.source_type', SupplierDebitNote::SOURCE)->where('ap.supplier_id', $partyId)
+                            ->orderByDesc('n.id')->get(['t.return_key', 'n.id', 'n.entry_key', 'ap.bill_key', 'ap.amount_bdt'])->all()
+                        : [],
                     'reversals' => $kind === TradeOrderKind::Sales
                         ? $this->connection->table('trade_return_postings as t')->useWritePdo()
                             ->join('journal_entries as r', fn ($join) => $join->whereRaw('t.return_key::text = r.source_id'))

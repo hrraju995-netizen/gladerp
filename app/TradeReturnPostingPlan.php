@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App;
 
+use Brick\Math\BigDecimal;
 use DomainException;
 
 /**
@@ -24,12 +25,31 @@ final readonly class TradeReturnPostingPlan
         public ?int $journalEntryId = null,
         public ?string $cogsReversedBdt = null,
         public ?array $creditNote = null,
+        public ?array $debitNote = null,
     ) {}
 
     /** @param array{credit_note_key:string,journal_entry_id:string,amount_bdt:string,invoices:array<string,string>}|null $note */
     public function withCreditNote(?array $note): self
     {
         return new self($this->entries, $this->remainingReturnableByLine, $this->replayed, $this->journalEntryId, $this->cogsReversedBdt, $note);
+    }
+
+    public function withDebitNote(PostedJournalEntry $journal, int $id): self
+    {
+        $bills = [];
+        foreach ($journal->lines as $line) {
+            if ($line['bill_key'] !== null) {
+                $bills[$line['bill_key']] = $line['amount_bdt'];
+            }
+        }
+        if (! $bills || $id < 1) {
+            throw new DomainException('Missing debit note allocations.');
+        }
+
+        return new self($this->entries, $this->remainingReturnableByLine, $this->replayed, debitNote: [
+            'debit_note_key' => $journal->entryKey, 'journal_entry_id' => (string) $id, 'bills' => $bills,
+            'amount_bdt' => (string) BigDecimal::sum(...array_values($bills))->toScale(2),
+        ]);
     }
 
     public function withJournal(int $entryId, string $amount): self

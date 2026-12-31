@@ -96,6 +96,17 @@ class GeneralLedgerReportTest extends TestCase
         $entries = [$capitalFunding, $billEntry, $paymentEntry];
 
         $supplierStatement = GeneralLedgerReport::supplierStatement(5, $accounts, $entries);
+        $debit = PostedJournalEntry::posting(4, '10000000-0000-4000-8000-000000000004', 'supplier_debit_note', self::BILL, '2026-12-12', 9, [
+            ['account_id' => 201, 'side' => 'debit', 'amount_bdt' => '900.00', 'supplier_id' => 5, 'bill_key' => self::BILL],
+            ['account_id' => 103, 'side' => 'credit', 'amount_bdt' => '900.00'],
+        ]);
+        $afterReturn = [...$entries, $debit];
+        $adjusted = GeneralLedgerReport::supplierStatement(5, $accounts, $afterReturn);
+        $this->assertSame('900.00', $adjusted['total_debited_bdt']);
+        $this->assertSame('-150.00', $adjusted['closing_payable_bdt']);
+        $this->assertSame('750.00', GeneralLedgerReport::supplierPayableAging('2026-12-11', $accounts, $afterReturn)['total_outstanding_bdt']);
+        $this->assertSame('-150.00', GeneralLedgerReport::supplierPayableAging('2026-12-12', $accounts, $afterReturn)['total_outstanding_bdt']);
+        $this->assertSame('debit', GeneralLedgerReport::accountStatement(201, $accounts, $afterReturn)['closing_side']);
         $this->assertSame('1000.00', $supplierStatement['total_billed_bdt']);
         $this->assertSame('250.00', $supplierStatement['total_settled_bdt']);
         $this->assertSame('750.00', $supplierStatement['closing_payable_bdt']);

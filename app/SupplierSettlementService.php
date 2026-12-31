@@ -549,8 +549,8 @@ final class SupplierSettlementService
                     throw new DomainException('Reversal date cannot precede the original posting date.');
                 }
 
-                if (in_array($originalRow->source_type, [CustomerCreditNote::SOURCE, SalesDeliveryCogs::RETURN_SOURCE, 'sales_delivery_cogs'], true)) {
-                    throw new DomainException('Sales cost and credit journals require a linked correction.');
+                if (in_array($originalRow->source_type, [SupplierDebitNote::SOURCE, CustomerCreditNote::SOURCE, SalesDeliveryCogs::RETURN_SOURCE, SalesDeliveryCogs::SOURCE], true)) {
+                    throw new DomainException('Return and cost journals require a linked correction.');
                 }
                 $creditLines = null;
                 $linkedKey = $applicationKey ?? $refundKey;
@@ -638,7 +638,8 @@ final class SupplierSettlementService
                     ];
                 }
 
-                if ($originalRow->source_type === 'supplier_bill' && $this->activeSettledAmountForBill($originalRow->source_id)->isPositive()) {
+                if ($originalRow->source_type === 'supplier_bill' && ($this->activeSettledAmountForBill($originalRow->source_id)->isPositive()
+                    || (new SupplierDebitNote($this->connection))->totals([$originalRow->source_id]) !== [])) {
                     throw new DomainException('Reverse active Supplier Payments before reversing the posted Supplier Bill.');
                 }
                 if ($originalRow->source_type === 'sales_invoice' && ($this->activeSettledAmountForInvoice($originalRow->source_id)->isPositive()
@@ -746,7 +747,8 @@ final class SupplierSettlementService
                     }
                 }
                 $control = GeneralLedgerReport::accountStatement($controlId, $hydrated['accounts'], $hydrated['entries']);
-                if ($control['closing_side'] === 'debit' || $control['closing_balance_bdt'] !== $statement['closing_payable_bdt']) {
+                $signedBalance = ($control['closing_side'] === 'debit' ? '-' : '').$control['closing_balance_bdt'];
+                if ($signedBalance !== $statement['closing_payable_bdt']) {
                     throw new DomainException('Supplier payable differs from the scoped General Ledger balance.');
                 }
 
@@ -755,7 +757,7 @@ final class SupplierSettlementService
                     ...$statement,
                     'control_debit_bdt' => $control['debit_movement_bdt'],
                     'control_credit_bdt' => $control['credit_movement_bdt'],
-                    'control_balance_bdt' => $control['closing_balance_bdt'],
+                    'control_balance_bdt' => $signedBalance,
                 ];
             },
         );
@@ -970,12 +972,13 @@ final class SupplierSettlementService
     {
         $billed = BigDecimal::of($postedPayableBdt)->toScale(2);
         $settled = $this->activeSettledAmountForBill($billKey);
-        $outstanding = $billed->minus($settled)->toScale(2);
-        if ($outstanding->isNegative()) {
+        $debited = BigDecimal::of((new SupplierDebitNote($this->connection))->totals([$billKey])[$billKey] ?? '0.00');
+        $outstanding = $billed->minus($settled)->minus($debited)->toScale(2);
+        if ($settled->compareTo($billed) > 0 || $debited->compareTo($billed) > 0) {
             throw new DomainException('Posted settlements exceed the posted Supplier Bill payable.');
         }
 
-        return (string) $outstanding;
+        return (string) BigDecimal::max($outstanding, '0.00');
     }
 
     private function activeSettledAmountForBill(string $billKey): BigDecimal

@@ -167,13 +167,13 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
 
     public function test_payment_posting_reduces_bill_outstanding_to_750_ignores_duplicate_retry_and_blocks_overpayment(): void
     {
-        foreach (['partial_fresh', 'partial_replay', 'partial_replay_reversed', 'overpayment', 'other_asset'] as $mode) {
+        foreach (['partial_fresh', 'partial_replay', 'partial_replay_reversed', 'overpayment', 'after_debit', 'other_asset'] as $mode) {
             [$service, $request, $trace] = $this->settlementFixture('payment_post_'.$mode);
             $result = null;
             try {
                 $result = $service->postSupplierPayment($request, self::PAYMENT, 3, self::ENTRY, '2026-12-11');
             } catch (RuntimeException $error) {
-                $this->assertContains($mode, ['overpayment', 'partial_replay_reversed', 'other_asset']);
+                $this->assertContains($mode, ['overpayment', 'after_debit', 'partial_replay_reversed', 'other_asset']);
                 $this->assertStringContainsString('not confirmed', $error->getMessage());
             }
 
@@ -211,14 +211,14 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
 
     public function test_linked_reversal_blocks_bill_with_active_payment_and_reverses_payment_without_editing_history(): void
     {
-        foreach (['payment_reverse_fresh', 'payment_reverse_replay', 'bill_reverse_blocked_by_payment'] as $mode) {
+        foreach (['payment_reverse_fresh', 'payment_reverse_replay', 'bill_reverse_blocked_by_payment', 'bill_reverse_blocked_by_note'] as $mode) {
             [$service, $request, $trace] = $this->settlementFixture($mode);
-            $entryId = $mode === 'bill_reverse_blocked_by_payment' ? 101 : 102;
+            $entryId = str_starts_with($mode, 'bill_reverse_blocked') ? 101 : 102;
             $result = null;
             try {
                 $result = $service->reversePostedJournalEntry($request, $entryId, self::ENTRY, '2026-12-12', 'Correct voucher posting.');
             } catch (RuntimeException $error) {
-                $this->assertSame('bill_reverse_blocked_by_payment', $mode);
+                $this->assertContains($mode, ['bill_reverse_blocked_by_payment', 'bill_reverse_blocked_by_note']);
                 $this->assertStringContainsString('not confirmed', $error->getMessage());
             }
 
@@ -451,6 +451,10 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
             }
             if (str_contains($sql, 'from "supplier_payment_drafts"')) {
                 return [(object) $paymentSnapshot];
+            }
+            if (str_contains($sql, 'from "journal_entry_lines" as "dn"')) {
+                return in_array($mode, ['payment_post_after_debit', 'bill_reverse_blocked_by_note'], true)
+                    ? [(object) ['bill_key' => self::BILL, 'debited' => '800.00']] : [];
             }
             if (str_contains($sql, 'from "supplier_payment_postings" as "p"')) {
                 return in_array($mode, ['payment_post_partial_replay', 'payment_post_overpayment', 'bill_reverse_blocked_by_payment'], true)

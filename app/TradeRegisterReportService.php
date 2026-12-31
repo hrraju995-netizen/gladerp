@@ -186,6 +186,12 @@ final class TradeRegisterReportService
                     $journalIds[] = $this->identity($doc->journal_entry_id);
                 }
 
+                if ($kind === TradeOrderKind::Purchase && $docKeys !== []) {
+                    $debits = (new SupplierDebitNote($this->connection))->totals($docKeys, $to);
+                    foreach ($postedDocs as $doc) {
+                        $doc->debited_bdt = $debits[$doc->bill_key] ?? '0.00';
+                    }
+                }
                 if ($kind === TradeOrderKind::Sales && $docKeys !== []) {
                     $credits = (new CustomerCreditNote($this->connection))->totals($docKeys, $to);
                     $movements = (new CustomerCreditApplication($this->connection))->movements($docKeys, $to);
@@ -282,7 +288,7 @@ final class TradeRegisterReportService
             $kind === 'purchase' ? 'Supplier Code' : 'Customer Code',
             $kind === 'purchase' ? 'Supplier Name' : 'Customer Name',
             'Posted Amount (BDT)',
-            ...($kind === 'sales' ? ['Credit Notes (BDT)', 'Refunds (BDT)', 'Credit transfer (out + / in - BDT)'] : []),
+            ...($kind === 'sales' ? ['Credit Notes (BDT)', 'Refunds (BDT)', 'Credit transfer (out + / in - BDT)'] : ['Debit Notes (BDT)']),
             'Effective Amount (BDT)',
             'Settled (BDT)',
             'Outstanding (BDT)',
@@ -298,7 +304,7 @@ final class TradeRegisterReportService
                 $doc['party_code'],
                 $doc['party_name'],
                 $doc['posted_amount_bdt'],
-                ...($kind === 'sales' ? [$doc['credited_bdt'], $doc['refunded_bdt'], $doc['credit_movement_bdt']] : []),
+                ...($kind === 'sales' ? [$doc['credited_bdt'], $doc['refunded_bdt'], $doc['credit_movement_bdt']] : [$doc['debited_bdt']]),
                 $doc['effective_amount_bdt'],
                 $doc['settled_bdt'],
                 $doc['outstanding_bdt'],

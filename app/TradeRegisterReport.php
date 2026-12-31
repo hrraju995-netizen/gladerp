@@ -215,7 +215,7 @@ final class TradeRegisterReport
                 'posted_amount' => $amount,
                 'transfer' => BigDecimal::of($docKeyField === 'invoice_key' ? ($row['credit_movement_bdt'] ?? '0.00') : '0.00')->toScale(2),
                 'refunded' => BigDecimal::of($docKeyField === 'invoice_key' ? ($row['refunded_bdt'] ?? '0.00') : '0.00')->toScale(2),
-                'credited' => BigDecimal::of($docKeyField === 'invoice_key' ? ($row['credited_bdt'] ?? '0.00') : '0.00')->toScale(2),
+                'credited' => BigDecimal::of($docKeyField === 'invoice_key' ? ($row['credited_bdt'] ?? '0.00') : ($row['debited_bdt'] ?? '0.00'))->toScale(2),
             ];
         }
 
@@ -289,7 +289,7 @@ final class TradeRegisterReport
                 $settledAmount = $settled->minus($doc['refunded']);
                 $outstanding = $effectiveAmount->minus($settledAmount)->plus($doc['transfer'])->toScale(2);
                 $status = match (true) {
-                    $outstanding->isNegative() => 'customer_credit',
+                    $outstanding->isNegative() => $docKeyField === 'bill_key' ? 'supplier_credit' : 'customer_credit',
                     $outstanding->isZero() && $doc['transfer']->isNegative() => 'settled_with_credit',
                     $outstanding->isZero() => $fullySettledStatus,
                     $doc['transfer']->isNegative() => 'partially_settled_with_credit',
@@ -332,7 +332,7 @@ final class TradeRegisterReport
                 'journal_entry_id' => $doc['journal_entry_id'],
                 'posting_date' => $doc['posting_date'],
                 'posted_amount_bdt' => (string) $doc['posted_amount'],
-                ...($docKeyField === 'invoice_key' ? ['credit_movement_bdt' => (string) $doc['transfer'], 'credited_bdt' => (string) $doc['credited'], 'refunded_bdt' => (string) $doc['refunded']] : []),
+                ...($docKeyField === 'invoice_key' ? ['credit_movement_bdt' => (string) $doc['transfer'], 'credited_bdt' => (string) $doc['credited'], 'refunded_bdt' => (string) $doc['refunded']] : ['debited_bdt' => (string) $doc['credited']]),
                 'effective_amount_bdt' => (string) $effectiveAmount,
                 'settled_bdt' => (string) $settledAmount,
                 'outstanding_bdt' => (string) $outstanding,

@@ -11,8 +11,11 @@
             debit {{ $control_debit_bdt }} BDT · credit {{ $control_credit_bdt }} BDT · closing payable {{ $control_balance_bdt }} BDT.
         </p>
     @endisset
-    <p>Total posted bills: <strong>{{ $total_billed_bdt }} BDT</strong> · Total settled: <strong>{{ $total_settled_bdt }} BDT</strong> · Closing payable: <strong>{{ $closing_payable_bdt }} BDT</strong></p>
+    <p>Total posted bills: <strong>{{ $total_billed_bdt }} BDT</strong> · Debit notes <strong>{{ $total_debited_bdt ?? '0.00' }} BDT</strong> · Total settled: <strong>{{ $total_settled_bdt }} BDT</strong> · Closing payable: <strong>{{ $closing_payable_bdt }} BDT</strong></p>
 
+    @if(($total_debited_bdt ?? '0.00') !== '0.00')
+        <p>Negative outstanding amounts represent credit due from the supplier.</p>
+    @endif
     <div class="catalog-table-scroll" role="region" aria-label="Posted supplier bills and outstanding balances" tabindex="0">
         <table>
             <caption>Per-bill payable and current outstanding (BDT)</caption>
@@ -20,6 +23,7 @@
                 <tr>
                     <th scope="col">Supplier Bill</th>
                     <th scope="col">Posted payable (BDT)</th>
+                    <th scope="col">Debit notes (BDT)</th>
                     <th scope="col">Settled (BDT)</th>
                     <th scope="col">Bill outstanding (BDT)</th>
                 </tr>
@@ -29,11 +33,12 @@
                     <tr>
                         <th scope="row"><code>{{ $billKey }}</code></th>
                         <td>{{ $billSummary['billed_bdt'] }}</td>
+                        <td>{{ $billSummary['debited_bdt'] ?? '0.00' }}</td>
                         <td>{{ $billSummary['settled_bdt'] }}</td>
                         <td>{{ $billSummary['outstanding_bdt'] }}</td>
                     </tr>
                 @empty
-                    <tr><td colspan="4">No posted bills or settlements recorded for this supplier.</td></tr>
+                    <tr><td colspan="5">No posted bills or settlements recorded for this supplier.</td></tr>
                 @endforelse
             </tbody>
         </table>
@@ -61,7 +66,7 @@
                         <th scope="row">#{{ $line['entry_id'] }} · <code>{{ $line['entry_key'] }}</code></th>
                         <td>{{ \Illuminate\Support\Carbon::parse($line['posting_date'])->format('d-m-Y') }}</td>
                         <td>
-                            {{ ucfirst($line['kind']) }}
+                            {{ $line['source_type'] === 'supplier_debit_note' ? 'Supplier Debit Note' : ucfirst($line['kind']) }}
                             @if($line['reverses_entry_id'] !== null)
                                 (reverses #{{ $line['reverses_entry_id'] }})
                             @endif

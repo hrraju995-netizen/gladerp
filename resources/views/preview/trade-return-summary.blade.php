@@ -56,7 +56,12 @@
     </div>
 
     @if($order_kind === 'purchase')
-        <p class="section-note">Financial debit/credit notes, price/tax reversals, and cash/bank refunds are deferred until Q21 accounting rules are explicitly approved.</p>
+        <h3>Supplier debit notes</h3>
+        @forelse($debit_notes ?? [] as $note)
+            <p>Return <code>{{ $note->return_key }}</code> · Debit note <code>{{ $note->entry_key }}</code> · Journal #{{ $note->id }} · Bill <code>{{ $note->bill_key }}</code> · {{ $note->amount_bdt }} BDT</p>
+        @empty
+            <p>No supplier debit notes recorded for this receipt.</p>
+        @endforelse
     @else
         @if(!empty($reversals))
             <h3>Reversed returns</h3>
