@@ -379,6 +379,13 @@ class SupplierStatementPresentationTest extends TestCase
         $html = view('preview.supplier-statement', $data)->render();
         $this->assertStringContainsString(route('purchase.debit-notes.refund', [$bill, $note]), $html);
         $this->assertStringContainsString('name="refund_key"', $html);
+        $data['supplier_credit_targets'] = ['cccccccc-cccc-4ccc-8ccc-cccccccccccc' => '200.00'];
+        $this->assertStringNotContainsString('Apply supplier credit', view('preview.supplier-statement', $data)->render());
+        Gate::define('purchase.debit-notes.apply', static fn (?object $user = null): bool => true);
+        $html = view('preview.supplier-statement', $data)->render();
+        $this->assertStringContainsString(route('purchase.debit-notes.apply', [$bill, $note]), $html);
+        $this->assertStringContainsString('name="target_bill_key"', $html);
+        $this->assertStringContainsString('200.00 BDT due', $html);
         $this->assertStringContainsString('max="150.00"', $html);
         $this->assertStringContainsString('name="_token"', $html);
     }

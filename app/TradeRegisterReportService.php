@@ -188,9 +188,12 @@ final class TradeRegisterReportService
 
                 if ($kind === TradeOrderKind::Purchase && $docKeys !== []) {
                     $debits = (new SupplierDebitNote($this->connection))->totals($docKeys, $to);
-                    $refunds = (new SupplierCredit($this->connection))->refunds($docKeys, $to);
+                    $supplierCredit = new SupplierCredit($this->connection);
+                    $refunds = $supplierCredit->refunds($docKeys, $to);
+                    $movements = $supplierCredit->movements($docKeys, $to);
                     foreach ($postedDocs as $doc) {
                         $doc->debited_bdt = $debits[$doc->bill_key] ?? '0.00';
+                        $doc->credit_movement_bdt = $movements[$doc->bill_key] ?? '0.00';
                         $doc->refunded_bdt = $refunds[$doc->bill_key] ?? '0.00';
                     }
                 }
@@ -290,7 +293,7 @@ final class TradeRegisterReportService
             $kind === 'purchase' ? 'Supplier Code' : 'Customer Code',
             $kind === 'purchase' ? 'Supplier Name' : 'Customer Name',
             'Posted Amount (BDT)',
-            ...($kind === 'sales' ? ['Credit Notes (BDT)', 'Refunds (BDT)', 'Credit transfer (out + / in - BDT)'] : ['Debit Notes (BDT)', 'Refunds received (BDT)']),
+            ...($kind === 'sales' ? ['Credit Notes (BDT)', 'Refunds (BDT)', 'Credit transfer (out + / in - BDT)'] : ['Debit Notes (BDT)', 'Refunds received (BDT)', 'Credit transfer (out + / in - BDT)']),
             'Effective Amount (BDT)',
             'Settled (BDT)',
             'Outstanding (BDT)',
@@ -306,7 +309,7 @@ final class TradeRegisterReportService
                 $doc['party_code'],
                 $doc['party_name'],
                 $doc['posted_amount_bdt'],
-                ...($kind === 'sales' ? [$doc['credited_bdt'], $doc['refunded_bdt'], $doc['credit_movement_bdt']] : [$doc['debited_bdt'], $doc['refunded_bdt']]),
+                ...($kind === 'sales' ? [$doc['credited_bdt'], $doc['refunded_bdt'], $doc['credit_movement_bdt']] : [$doc['debited_bdt'], $doc['refunded_bdt'], $doc['credit_movement_bdt']]),
                 $doc['effective_amount_bdt'],
                 $doc['settled_bdt'],
                 $doc['outstanding_bdt'],

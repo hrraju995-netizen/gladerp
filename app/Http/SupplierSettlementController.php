@@ -212,21 +212,37 @@ final class SupplierSettlementController
         });
     }
 
+    public function applyDebitNote(Request $request, string $bill, string $note): JsonResponse|RedirectResponse
+    {
+        Gate::authorize('purchase.debit-notes.apply');
+
+        return $this->postSupplierCredit($request, $bill, $note, true);
+    }
+
     public function refundDebitNote(Request $request, string $bill, string $note): JsonResponse|RedirectResponse
     {
         Gate::authorize('purchase.refunds.post');
+
+        return $this->postSupplierCredit($request, $bill, $note, false);
+    }
+
+    private function postSupplierCredit(Request $request, string $bill, string $note, bool $apply): JsonResponse|RedirectResponse
+    {
+        $key = $apply ? 'application_key' : 'refund_key';
         $data = Validator::make(['bill' => $bill, 'note' => $note, 'payload' => $request->except('_token')], [
             'bill' => TradeOrderInput::keyRules(),
             'note' => TradeOrderInput::keyRules(),
-            'payload' => ['required', 'array:refund_key,method,amount_bdt,posting_date'],
-            'payload.refund_key' => TradeOrderInput::keyRules(),
-            'payload.method' => ['required', 'string', 'in:cash,bank'],
+            'payload' => ['required', $apply ? 'array:application_key,target_bill_key,amount_bdt,posting_date' : 'array:refund_key,method,amount_bdt,posting_date'],
+            'payload.'.$key => TradeOrderInput::keyRules(),
+            ...($apply ? ['payload.target_bill_key' => TradeOrderInput::keyRules()] : ['payload.method' => ['required', 'string', 'in:cash,bank']]),
             'payload.amount_bdt' => ['required', 'string', 'regex:'.SupplierPaymentDocument::AMOUNT_PATTERN],
             'payload.posting_date' => ['required', 'string', 'date_format:Y-m-d'],
         ])->validate()['payload'];
 
-        $response = $this->respond(function (SupplierSettlementService $service) use ($request, $bill, $note, $data): JsonResponse {
-            $result = $service->refundDebitNote($request, $bill, $note, $data['refund_key'], $data['method'], $data['amount_bdt'], $data['posting_date']);
+        $response = $this->respond(function (SupplierSettlementService $service) use ($request, $bill, $note, $data, $apply): JsonResponse {
+            $result = $apply
+                ? $service->applyDebitNote($request, $bill, $data['target_bill_key'], $note, $data['application_key'], $data['amount_bdt'], $data['posting_date'])
+                : $service->refundDebitNote($request, $bill, $note, $data['refund_key'], $data['method'], $data['amount_bdt'], $data['posting_date']);
 
             return new JsonResponse(['data' => $result], $result['replayed'] ? 200 : 201, ['Cache-Control' => 'no-store']);
         });
@@ -234,11 +250,11 @@ final class SupplierSettlementController
             return $response;
         }
         if (! $response->isSuccessful()) {
-            return back()->withErrors(['refund' => 'Supplier refund not confirmed. Check the journal before retrying.'])
-                ->with('supplier_refund_retry', ['bill' => $bill, 'note' => $note, 'key' => $data['refund_key']]);
+            return back()->withErrors(['credit' => 'Supplier credit posting not confirmed. Check the journal and bill balances before retrying.'])
+                ->with($apply ? 'supplier_application_retry' : 'supplier_refund_retry', ['bill' => $bill, 'note' => $note, 'key' => $data[$key]]);
         }
 
-        return back()->with('supplier_credit_status', 'Refund received in journal #'.$response->getData(true)['data']['journal_entry_id']);
+        return back()->with('supplier_credit_status', ($apply ? 'Credit applied in journal #' : 'Refund received in journal #').$response->getData(true)['data']['journal_entry_id']);
     }
 
     public function reverseCreditApplication(Request $request, string $entry, string $application): JsonResponse|RedirectResponse

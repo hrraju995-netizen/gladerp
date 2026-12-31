@@ -45,7 +45,7 @@ class TradeRegisterReportBoundaryTest extends TestCase
         $this->assertSame(['purchase.reports.view', 'purchase.reports.view'], $purchaseTrace->abilities);
         $this->assertSame([], $purchaseTrace->unexpected);
         $this->assertSame('900.00', $purchase['total_amount_bdt']);
-        $this->assertSame('670.00', $purchase['total_outstanding_bdt']);
+        $this->assertSame('610.00', $purchase['total_outstanding_bdt']);
 
         [$purchaseExpService, $purchaseExpRequest, $purchaseExpTrace] = $this->registerFixture('purchase');
         $purchaseCsv = $purchaseExpService->exportPurchaseRegisterCsv($purchaseExpRequest, 1, '2026-12-01', '2026-12-31');
@@ -189,7 +189,9 @@ class TradeRegisterReportBoundaryTest extends TestCase
                 $this->assertSame('2026-12-31', $bindings[0]);
                 $this->assertStringContainsString('"undo"."posting_date" <= ?', $sql);
 
-                return [(object) ['bill_key' => self::BILL_1, 'amount' => '20.00']];
+                $this->assertStringContainsString("CASE WHEN sc.side = 'credit'", $sql);
+
+                return [(object) ['bill_key' => self::BILL_1, 'amount' => in_array('supplier_credit_application', $bindings, true) ? '-60.00' : '20.00']];
             }
             if (str_contains($sql, 'from "journal_entry_lines" as "dn"')) {
                 $this->assertSame('2026-12-31', $bindings[0]);

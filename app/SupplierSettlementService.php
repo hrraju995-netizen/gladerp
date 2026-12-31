@@ -549,7 +549,7 @@ final class SupplierSettlementService
                     throw new DomainException('Reversal date cannot precede the original posting date.');
                 }
 
-                if (in_array($originalRow->source_type, [SupplierCredit::REFUND, SupplierDebitNote::SOURCE, CustomerCreditNote::SOURCE, SalesDeliveryCogs::RETURN_SOURCE, SalesDeliveryCogs::SOURCE], true)) {
+                if (in_array($originalRow->source_type, [SupplierCredit::REFUND, SupplierCredit::APPLICATION, SupplierDebitNote::SOURCE, CustomerCreditNote::SOURCE, SalesDeliveryCogs::RETURN_SOURCE, SalesDeliveryCogs::SOURCE], true)) {
                     throw new DomainException('Return and cost journals require a linked correction.');
                 }
                 $creditLines = null;
@@ -586,7 +586,7 @@ final class SupplierSettlementService
                     }
                     $this->requireWarehouseAssignment($actor, $this->identity($paymentPosting->warehouse_id));
                     $credits = new SupplierCredit($this->connection);
-                    if ($credits->refunds([$paymentLookup->bill_key]) !== []) {
+                    if ($credits->refunds([$paymentLookup->bill_key]) !== [] || $credits->movements([$paymentLookup->bill_key]) !== []) {
                         throw new DomainException('Reconcile supplier credit before reversing the payment.');
                     }
                 } elseif ($originalRow->source_type === 'sales_invoice') {
@@ -643,7 +643,8 @@ final class SupplierSettlementService
                 }
 
                 if ($originalRow->source_type === 'supplier_bill' && ($this->activeSettledAmountForBill($originalRow->source_id)->isPositive()
-                    || (new SupplierDebitNote($this->connection))->totals([$originalRow->source_id]) !== [])) {
+                    || (new SupplierDebitNote($this->connection))->totals([$originalRow->source_id]) !== []
+                    || (new SupplierCredit($this->connection))->movements([$originalRow->source_id]) !== [])) {
                     throw new DomainException('Reverse active Supplier Payments before reversing the posted Supplier Bill.');
                 }
                 if ($originalRow->source_type === 'sales_invoice' && ($this->activeSettledAmountForInvoice($originalRow->source_id)->isPositive()
@@ -702,6 +703,26 @@ final class SupplierSettlementService
                 ];
             },
         );
+    }
+
+    /** @return array<string,string|bool> */
+    public function applyDebitNote(Request $request, string $from, string $to, string $note, string $key, string $amount, string $date): array
+    {
+        $this->requireUuid($from, $to, $note, $key);
+        $amount = SupplierPaymentDocument::normalizeAmount($amount);
+        $date = SupplierPaymentDocument::validateCalendarDate($date);
+
+        return $this->inTransaction($request, 'purchase.debit-notes.apply', 'Credit application not confirmed. Check the original key.',
+            function (int $actor) use ($from, $to, $note, $key, $amount, $date): array {
+                $keys = [$from, $to];
+                sort($keys, SORT_STRING);
+                $bills = [];
+                foreach ($keys as $bill) {
+                    $bills[$bill] = $this->lockActivePostedBill($actor, $bill);
+                }
+
+                return (new SupplierCredit($this->connection))->apply($bills[$from], $bills[$to], $from, $to, $note, $key, $amount, $date, $actor);
+            });
     }
 
     /** @return array<string,string|bool> */
@@ -994,7 +1015,8 @@ final class SupplierSettlementService
         $debited = BigDecimal::of((new SupplierDebitNote($this->connection))->totals([$billKey])[$billKey] ?? '0.00');
         $credits = new SupplierCredit($this->connection);
         $refunded = BigDecimal::of($credits->refunds([$billKey])[$billKey] ?? '0.00');
-        $outstanding = $billed->minus($settled)->minus($debited)->plus($refunded)->toScale(2);
+        $transfer = $credits->movements([$billKey])[$billKey] ?? '0.00';
+        $outstanding = $billed->minus($settled)->minus($debited)->plus($refunded)->plus($transfer)->toScale(2);
         if ($settled->compareTo($billed) > 0 || $debited->compareTo($billed) > 0) {
             throw new DomainException('Posted settlements exceed the posted Supplier Bill payable.');
         }

@@ -25,6 +25,30 @@
             $note = $option['debit_note_key'];
             $available = $option['available_bdt'];
         @endphp
+        @can('purchase.debit-notes.apply')
+            @if(!empty($supplier_credit_targets) && \Illuminate\Support\Facades\Route::has('purchase.debit-notes.apply'))
+                <details>
+                    <summary>Apply credit to another bill · {{ $available }} BDT available</summary>
+                    <p>From bill <code>{{ $bill }}</code> · Debit note <code>{{ $note }}</code></p>
+                    <form method="post" action="{{ route('purchase.debit-notes.apply', [$bill, $note]) }}">
+                        @csrf
+                        @php($retry = session('supplier_application_retry'))
+                        <input type="hidden" name="application_key" value="{{ ($retry['bill'] ?? null) === $bill && ($retry['note'] ?? null) === $note ? $retry['key'] : \Illuminate\Support\Str::uuid() }}">
+                        <input type="hidden" name="posting_date" value="{{ now('Asia/Dhaka')->format('Y-m-d') }}">
+                        <label>Outstanding bill
+                            <select name="target_bill_key" required>
+                                <option value="">Choose a bill</option>
+                                @foreach($supplier_credit_targets as $target => $due)
+                                    <option value="{{ $target }}">{{ $target }} · {{ $due }} BDT due</option>
+                                @endforeach
+                            </select>
+                        </label>
+                        <label>Amount to apply (BDT) <input type="number" name="amount_bdt" min="0.01" max="{{ $available }}" step="0.01" required></label>
+                        <button type="submit">Apply supplier credit</button>
+                    </form>
+                </details>
+            @endif
+        @endcan
         @can('purchase.refunds.post')
             @if(\Illuminate\Support\Facades\Route::has('purchase.debit-notes.refund'))
                 <details>
@@ -55,6 +79,7 @@
                     <th scope="col">Posted payable (BDT)</th>
                     <th scope="col">Debit notes (BDT)</th>
                     <th scope="col">Refunds received (BDT)</th>
+                    <th scope="col">Credit transfer (out + / in − BDT)</th>
                     <th scope="col">Settled (BDT)</th>
                     <th scope="col">Bill outstanding (BDT)</th>
                 </tr>
@@ -66,11 +91,12 @@
                         <td>{{ $billSummary['billed_bdt'] }}</td>
                         <td>{{ $billSummary['debited_bdt'] ?? '0.00' }}</td>
                         <td>{{ $billSummary['refunded_bdt'] ?? '0.00' }}</td>
+                        <td>{{ $billSummary['credit_movement_bdt'] ?? '0.00' }}</td>
                         <td>{{ $billSummary['settled_bdt'] }}</td>
                         <td>{{ $billSummary['outstanding_bdt'] }}</td>
                     </tr>
                 @empty
-                    <tr><td colspan="6">No posted bills or settlements recorded for this supplier.</td></tr>
+                    <tr><td colspan="7">No posted bills or settlements recorded for this supplier.</td></tr>
                 @endforelse
             </tbody>
         </table>
@@ -98,7 +124,7 @@
                         <th scope="row">#{{ $line['entry_id'] }} · <code>{{ $line['entry_key'] }}</code></th>
                         <td>{{ \Illuminate\Support\Carbon::parse($line['posting_date'])->format('d-m-Y') }}</td>
                         <td>
-                            {{ match ($line['source_type']) { 'supplier_debit_note' => 'Supplier Debit Note', 'supplier_credit_refund' => 'Supplier refund received', default => ucfirst($line['kind']) } }}
+                            {{ match ($line['source_type']) { 'supplier_debit_note' => 'Supplier Debit Note', 'supplier_credit_refund' => 'Supplier refund received', 'supplier_credit_application' => $line['credit_bdt'] === '0.00' ? 'Credit applied' : 'Credit transferred out', default => ucfirst($line['kind']) } }}
                             @if($line['reverses_entry_id'] !== null)
                                 (reverses #{{ $line['reverses_entry_id'] }})
                             @endif

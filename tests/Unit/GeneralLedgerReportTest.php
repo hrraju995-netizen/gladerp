@@ -119,6 +119,31 @@ class GeneralLedgerReportTest extends TestCase
         $this->assertSame('40.00', $refunded['total_refunded_bdt']);
         $this->assertSame('-110.00', GeneralLedgerReport::supplierPayableAging('2026-12-13', $accounts, $afterRefund)['total_outstanding_bdt']);
         $this->assertSame('110.00', GeneralLedgerReport::accountStatement(201, $accounts, $afterRefund)['closing_balance_bdt']);
+        $otherBill = '10000000-0000-4000-8000-000000000006';
+        $target = PostedJournalEntry::posting(6, $otherBill, 'supplier_bill', $otherBill, '2026-12-14', 9, [
+            ['account_id' => 103, 'side' => 'debit', 'amount_bdt' => '200.00'],
+            ['account_id' => 201, 'side' => 'credit', 'amount_bdt' => '200.00', 'supplier_id' => 5, 'bill_key' => $otherBill],
+        ]);
+        $applicationKey = '10000000-0000-4000-8000-000000000007';
+        $application = PostedJournalEntry::posting(7, $applicationKey, 'supplier_credit_application', $debit->entryKey.':'.$applicationKey, '2026-12-15', 9, [
+            ['account_id' => 201, 'side' => 'debit', 'amount_bdt' => '60.00', 'supplier_id' => 5, 'bill_key' => $otherBill],
+            ['account_id' => 201, 'side' => 'credit', 'amount_bdt' => '60.00', 'supplier_id' => 5, 'bill_key' => self::BILL],
+        ]);
+        $beforeApply = [...$afterRefund, $target];
+        $afterApply = [...$beforeApply, $application];
+        $applied = GeneralLedgerReport::supplierStatement(5, $accounts, $afterApply);
+        $this->assertSame('50.00', $applied['supplier_credit_options'][0]['available_bdt']);
+        $this->assertSame([$otherBill => '140.00'], $applied['supplier_credit_targets']);
+        $this->assertSame('90.00', $applied['closing_payable_bdt']);
+        foreach (['2026-12-14' => '200.00', '2026-12-15' => '140.00'] as $date => $due) {
+            $aging = GeneralLedgerReport::supplierPayableAging($date, $accounts, $afterApply);
+            $this->assertSame($due, $aging['suppliers'][5]['bills'][$otherBill]['outstanding_bdt']);
+            $this->assertSame('90.00', $aging['total_outstanding_bdt']);
+        }
+        foreach ([102, 201] as $account) {
+            $this->assertSame(GeneralLedgerReport::accountStatement($account, $accounts, $beforeApply)['closing_balance_bdt'],
+                GeneralLedgerReport::accountStatement($account, $accounts, $afterApply)['closing_balance_bdt']);
+        }
         $this->assertSame('1000.00', $supplierStatement['total_billed_bdt']);
         $this->assertSame('250.00', $supplierStatement['total_settled_bdt']);
         $this->assertSame('750.00', $supplierStatement['closing_payable_bdt']);

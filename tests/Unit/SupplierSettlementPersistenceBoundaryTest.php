@@ -39,7 +39,37 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
 
     private const PAYMENT = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
+    private const TARGET = '11111111-1111-4111-8111-111111111111';
+
     private const ENTRY = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function test_supplier_application_locks_both_bills_checks_unused_credit_and_replays_once(): void
+    {
+        Carbon::setTestNow('2026-12-15 12:00:00');
+        foreach (['fresh', 'replay', 'conflict', 'wrong_supplier', 'same', 'unassigned', 'short', 'spent', 'applied', 'note_limit', 'locked', 'failure'] as $case) {
+            [$service, $request, $trace] = $this->settlementFixture('apply_'.$case);
+            try {
+                $result = $service->applyDebitNote($request, self::BILL, $case === 'same' ? self::BILL : self::TARGET,
+                    self::PAYMENT, self::ENTRY, '150.00', '2026-12-15');
+                $this->assertContains($case, ['fresh', 'replay']);
+                $this->assertSame([self::TARGET, self::BILL], $trace->locks);
+                $this->assertSame($case === 'replay', $result['replayed']);
+                $this->assertCount($case === 'replay' ? 0 : 2, $trace->writes);
+                if ($case === 'fresh') {
+                    $this->assertSame(['posting', 'supplier_credit_application', self::PAYMENT.':'.self::ENTRY], $trace->header);
+                    $this->assertSame([201, '150.00', 'debit', 201, '150.00', self::BILL, 'credit', 5], $trace->credit);
+                    $this->assertSame([self::TARGET, 5], $trace->target);
+                }
+            } catch (RuntimeException) {
+                $this->assertNotContains($case, ['fresh', 'replay'], $case);
+                $this->assertCount($case === 'failure' ? 2 : 0, $trace->writes);
+            }
+            $this->assertSame([], $trace->unexpected);
+            $this->assertSame(['purchase.debit-notes.apply', 'purchase.debit-notes.apply'], $trace->abilities);
+        }
+    }
 
     #[RunInSeparateProcess]
     #[PreserveGlobalState(false)]
@@ -49,7 +79,7 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
         $container = new Container;
         $container->instance('config', new Repository(['business' => require dirname(__DIR__, 2).'/config/business.php']));
         Container::setInstance($container);
-        foreach (['fresh', 'cash', 'replay', 'conflict', 'spent', 'wrong_note', 'no_payment', 'locked', 'bad_account', 'failure', 'late'] as $case) {
+        foreach (['fresh', 'cash', 'replay', 'conflict', 'spent', 'applied', 'note_limit', 'wrong_note', 'no_payment', 'locked', 'bad_account', 'failure', 'late'] as $case) {
             [$service, $request, $trace] = $this->settlementFixture('refund_'.$case);
             try {
                 $result = $service->refundDebitNote($request, self::BILL, self::PAYMENT, self::ENTRY,
@@ -199,13 +229,13 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
 
     public function test_payment_posting_reduces_bill_outstanding_to_750_ignores_duplicate_retry_and_blocks_overpayment(): void
     {
-        foreach (['partial_fresh', 'partial_replay', 'partial_replay_reversed', 'overpayment', 'after_debit', 'other_asset'] as $mode) {
+        foreach (['partial_fresh', 'partial_replay', 'partial_replay_reversed', 'overpayment', 'after_debit', 'after_application', 'other_asset'] as $mode) {
             [$service, $request, $trace] = $this->settlementFixture('payment_post_'.$mode);
             $result = null;
             try {
                 $result = $service->postSupplierPayment($request, self::PAYMENT, 3, self::ENTRY, '2026-12-11');
             } catch (RuntimeException $error) {
-                $this->assertContains($mode, ['overpayment', 'after_debit', 'partial_replay_reversed', 'other_asset']);
+                $this->assertContains($mode, ['overpayment', 'after_debit', 'after_application', 'partial_replay_reversed', 'other_asset']);
                 $this->assertStringContainsString('not confirmed', $error->getMessage());
             }
 
@@ -243,14 +273,14 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
 
     public function test_linked_reversal_blocks_bill_with_active_payment_and_reverses_payment_without_editing_history(): void
     {
-        foreach (['payment_reverse_fresh', 'payment_reverse_replay', 'bill_reverse_blocked_by_payment', 'bill_reverse_blocked_by_note'] as $mode) {
+        foreach (['payment_reverse_fresh', 'payment_reverse_replay', 'bill_reverse_blocked_by_payment', 'bill_reverse_blocked_by_note', 'bill_reverse_blocked_by_credit', 'payment_reverse_blocked_by_refund'] as $mode) {
             [$service, $request, $trace] = $this->settlementFixture($mode);
             $entryId = str_starts_with($mode, 'bill_reverse_blocked') ? 101 : 102;
             $result = null;
             try {
                 $result = $service->reversePostedJournalEntry($request, $entryId, self::ENTRY, '2026-12-12', 'Correct voucher posting.');
             } catch (RuntimeException $error) {
-                $this->assertContains($mode, ['bill_reverse_blocked_by_payment', 'bill_reverse_blocked_by_note']);
+                $this->assertContains($mode, ['bill_reverse_blocked_by_payment', 'bill_reverse_blocked_by_note', 'bill_reverse_blocked_by_credit', 'payment_reverse_blocked_by_refund']);
                 $this->assertStringContainsString('not confirmed', $error->getMessage());
             }
 
@@ -346,6 +376,7 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
         });
 
         foreach ([
+            ['applyDebitNote', 'purchase.debit-notes.apply', ['invalid', 'invalid']],
             ['refundDebitNote', 'purchase.refunds.post', ['invalid', 'invalid']],
             ['statement', 'accounting.payables.view', ['invalid-supplier']],
             ['accountStatement', 'accounting.ledger.view', ['invalid-account']],
@@ -422,29 +453,44 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
                 $trace->unexpected[] = 'read replica';
             }
             if (str_contains($sql, 'from "journal_entry_lines" as "sc"')) {
+                if (in_array('supplier_credit_application', $bindings, true) && in_array($mode, ['payment_post_after_application', 'bill_reverse_blocked_by_credit'], true)) {
+                    return [(object) ['bill_key' => self::BILL, 'amount' => '-800.00']];
+                }
+                if ($mode === 'payment_reverse_blocked_by_refund' && in_array('supplier_credit_refund', $bindings, true)) {
+                    return [(object) ['bill_key' => self::BILL, 'amount' => '50.00']];
+                }
+
                 return [];
             }
-            if (str_starts_with($mode, 'refund_')) {
+            if (str_starts_with($mode, 'refund_') || str_starts_with($mode, 'apply_')) {
                 if (str_contains($sql, 'from "ledger_accounts"')) {
                     return [(object) ['id' => $bindings[0] === '1110' ? 101 : 102, 'classification' => $mode === 'refund_bad_account' ? 'income' : 'assets']];
                 }
                 if (str_contains($sql, 'from "journal_entries"') && str_contains($sql, '"entry_key" =')) {
-                    $expected = PostedJournalEntry::posting(103, self::ENTRY, 'supplier_credit_refund', self::PAYMENT.':'.self::ENTRY, '2026-12-15', 9, [
-                        ['account_id' => 102, 'side' => 'debit', 'amount_bdt' => '150.00'],
+                    $apply = str_starts_with($mode, 'apply_');
+                    $expected = PostedJournalEntry::posting(103, self::ENTRY, $apply ? 'supplier_credit_application' : 'supplier_credit_refund', self::PAYMENT.':'.self::ENTRY, '2026-12-15', 9, [
+                        $apply ? ['account_id' => 201, 'side' => 'debit', 'amount_bdt' => '150.00', 'supplier_id' => 5, 'bill_key' => self::TARGET]
+                            : ['account_id' => 102, 'side' => 'debit', 'amount_bdt' => '150.00'],
                         ['account_id' => 201, 'side' => 'credit', 'amount_bdt' => '150.00', 'supplier_id' => 5, 'bill_key' => self::BILL],
                     ]);
 
-                    return in_array($mode, ['refund_replay', 'refund_conflict'], true)
-                        ? [(object) ['id' => 103, 'posted_by' => 9, 'request_hash' => $mode === 'refund_conflict' ? 'bad' : $expected->fingerprint()]] : [];
+                    return in_array($mode, ['refund_replay', 'refund_conflict', 'apply_replay', 'apply_conflict'], true)
+                        ? [(object) ['id' => 103, 'posted_by' => 9, 'request_hash' => str_ends_with($mode, '_conflict') ? 'bad' : $expected->fingerprint()]] : [];
                 }
                 if (str_contains($sql, 'from "journal_entry_lines" as "ap"')) {
                     $base = ['account_id' => 201, 'posting_date' => '2026-12-11'];
+                    if ($bindings[1] === self::TARGET) {
+                        return [(object) ($base + ['id' => 110, 'source_type' => 'supplier_bill', 'source_id' => self::TARGET,
+                            'amount_bdt' => $mode === 'apply_short' ? '149.99' : '200.00', 'side' => 'credit'])];
+                    }
 
                     return [
                         (object) ($base + ['id' => 101, 'source_type' => 'supplier_bill', 'source_id' => self::BILL, 'amount_bdt' => '1000.00', 'side' => 'credit']),
                         (object) ($base + ['source_type' => 'supplier_payment', 'amount_bdt' => $mode === 'refund_no_payment' ? '0.00' : '250.00', 'side' => 'debit']),
-                        (object) ($base + ['source_type' => 'supplier_debit_note', 'entry_key' => $mode === 'refund_wrong_note' ? self::ENTRY : self::PAYMENT, 'amount_bdt' => '900.00', 'side' => 'debit']),
-                        ...($mode === 'refund_spent' ? [(object) ($base + ['source_type' => 'supplier_credit_refund', 'source_id' => self::PAYMENT.':'.self::BILL, 'amount_bdt' => '0.01', 'side' => 'credit'])] : []),
+                        (object) ($base + ['source_type' => 'supplier_debit_note', 'entry_key' => $mode === 'refund_wrong_note' ? self::ENTRY : self::PAYMENT, 'amount_bdt' => str_ends_with($mode, '_note_limit') ? '100.00' : '900.00', 'side' => 'debit']),
+                        ...(str_ends_with($mode, '_note_limit') ? [(object) ($base + ['source_type' => 'supplier_debit_note', 'entry_key' => self::BILL, 'amount_bdt' => '800.00', 'side' => 'debit'])] : []),
+                        ...(str_ends_with($mode, '_applied') ? [(object) ($base + ['source_type' => 'supplier_credit_application', 'source_id' => self::PAYMENT.':'.self::BILL, 'amount_bdt' => '0.01', 'side' => 'credit'])] : []),
+                        ...(str_ends_with($mode, '_spent') ? [(object) ($base + ['source_type' => 'supplier_credit_refund', 'source_id' => self::PAYMENT.':'.self::BILL, 'amount_bdt' => '0.01', 'side' => 'credit'])] : []),
                     ];
                 }
             }
@@ -460,7 +506,7 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
                 return [(object) ['id' => $id]];
             }
             if (str_contains($sql, 'from "fiscal_period_locks"')) {
-                return in_array($mode, ['bill_post_locked_period', 'refund_locked'], true)
+                return in_array($mode, ['bill_post_locked_period', 'refund_locked', 'apply_locked'], true)
                     ? [(object) ['start_date' => '2026-12-01', 'end_date' => '2026-12-31']]
                     : [];
             }
@@ -468,6 +514,10 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
                 return [(object) $this->account()];
             }
             if (str_contains($sql, 'from "warehouse_assignments"')) {
+                if ($mode === 'apply_unassigned' && $bindings[1] === 3) {
+                    return [];
+                }
+
                 return [(object) ['warehouse_id' => 2]];
             }
             if (str_contains($sql, 'from "warehouses"')) {
@@ -493,6 +543,13 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
                 ]];
             }
             if (str_contains($sql, 'from "supplier_bill_postings"')) {
+                if (str_starts_with($mode, 'apply_')) {
+                    $trace->locks[] = $bindings[0];
+                    if ($bindings[0] === self::TARGET) {
+                        return [(object) ['bill_key' => self::TARGET, 'supplier_id' => $mode === 'apply_wrong_supplier' ? 6 : 5, 'warehouse_id' => 3,
+                            'payable_account_id' => 201, 'payable_bdt' => $mode === 'apply_short' ? '149.99' : '200.00', 'journal_entry_id' => 110]];
+                    }
+                }
                 if (str_starts_with($mode, 'bill_post_')) {
                     return in_array($mode, ['bill_post_replay', 'bill_post_replay_reversed'], true) ? [(object) [
                         'journal_entry_id' => 101,
@@ -681,11 +738,12 @@ class SupplierSettlementPersistenceBoundaryTest extends TestCase
         });
         $connection->method('insert')->willReturnCallback(static function (string $sql, array $bindings) use ($trace, $mode): bool {
             $trace->writes[] = $sql;
-            if (str_starts_with($mode, 'refund_')) {
+            if (str_starts_with($mode, 'refund_') || str_starts_with($mode, 'apply_')) {
+                $trace->target = [$bindings[2], $bindings[8]];
                 $trace->credit = [$bindings[0], $bindings[1], $bindings[7], $bindings[9], $bindings[10], $bindings[11], $bindings[16], $bindings[17]];
             }
 
-            return $mode !== 'refund_failure';
+            return ! in_array($mode, ['refund_failure', 'apply_failure'], true);
         });
 
         $gate = $this->createMock(Gate::class);

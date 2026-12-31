@@ -12,6 +12,8 @@ use Illuminate\Database\Query\JoinClause;
 /** The caller holds the supplier bill posting locks until the journal is complete. */
 final class SupplierCredit
 {
+    public const APPLICATION = 'supplier_credit_application';
+
     public const REFUND = 'supplier_credit_refund';
 
     public function __construct(private Connection $connection) {}
@@ -43,7 +45,26 @@ final class SupplierCredit
     /** @param array<string,int|string> $bill
      * @return array<string,string|bool>
      */
-    private function post(PostedJournalEntry $journal, array $bill, string $from, string $note): array
+    public function apply(array $bill, array $target, string $from, string $to, string $note, string $key, string $amount, string $date, int $actor): array
+    {
+        if ($from === $to || $bill['supplier_id'] !== $target['supplier_id']) {
+            throw new DomainException('Choose another bill from the same supplier.');
+        }
+        $journal = PostedJournalEntry::posting(1, $key, self::APPLICATION, $note.':'.$key, $date, $actor, [
+            ['account_id' => $target['payable_account_id'], 'side' => 'debit', 'amount_bdt' => $amount,
+                'supplier_id' => $bill['supplier_id'], 'bill_key' => $to],
+            ['account_id' => $bill['payable_account_id'], 'side' => 'credit', 'amount_bdt' => $amount,
+                'supplier_id' => $bill['supplier_id'], 'bill_key' => $from],
+        ]);
+
+        return $this->post($journal, $bill, $from, $note, $target) + ['application_key' => $key, 'target_bill_key' => $to];
+    }
+
+    /** @param array<string,int|string> $bill
+     * @param  array<string,int|string>|null  $target
+     * @return array<string,string|bool>
+     */
+    private function post(PostedJournalEntry $journal, array $bill, string $from, string $note, ?array $target = null): array
     {
         if ($this->connection->transactionLevel() < 1) {
             throw new DomainException('Supplier credit requires a posting transaction.');
@@ -65,6 +86,10 @@ final class SupplierCredit
                 ->where('start_date', '<=', $date)->where('end_date', '>=', $date)->sharedLock()->get(['start_date', 'end_date']);
             FiscalPeriod::assertOpen($date, $locks);
             $available = $this->available($bill, $from, $note, $date);
+            if ($target !== null) {
+                $due = $this->available($target, $journal->lines[0]['bill_key'], null, $date);
+                $available = BigDecimal::min($available, $due);
+            }
             if ($available->compareTo($journal->balancedTotalBdt) < 0) {
                 throw new DomainException('Insufficient unused supplier credit.');
             }
@@ -95,12 +120,12 @@ final class SupplierCredit
                 && $row->source_id === $key && $row->side === 'credit' && $amount->compareTo($bill['payable_bdt']) === 0) {
                 $found = true;
                 $balance = $balance->minus($amount);
-            } elseif (in_array($row->source_type, [SupplierDebitNote::SOURCE, 'supplier_payment'], true) && $row->side === 'debit') {
+            } elseif (in_array($row->source_type, [SupplierDebitNote::SOURCE, 'supplier_payment', self::APPLICATION], true) && $row->side === 'debit') {
                 $balance = $balance->plus($amount);
                 if ($row->source_type === SupplierDebitNote::SOURCE && $row->entry_key === $note) {
                     $unused = $unused->plus($amount);
                 }
-            } elseif ($row->source_type === self::REFUND && $row->side === 'credit') {
+            } elseif (in_array($row->source_type, [self::REFUND, self::APPLICATION], true) && $row->side === 'credit') {
                 $balance = $balance->minus($amount);
                 if (explode(':', $row->source_id, 2)[0] === $note) {
                     $unused = $unused->minus($amount);
@@ -121,6 +146,22 @@ final class SupplierCredit
      */
     public function refunds(array $keys, ?string $through = null): array
     {
+        return $this->totals($keys, $through, self::REFUND);
+    }
+
+    /** @param list<string> $keys
+     * @return array<string,string>
+     */
+    public function movements(array $keys, ?string $through = null): array
+    {
+        return $this->totals($keys, $through, self::APPLICATION);
+    }
+
+    /** @param list<string> $keys
+     * @return array<string,string>
+     */
+    private function totals(array $keys, ?string $through, string $source): array
+    {
         return $this->connection->table('journal_entry_lines as sc')->useWritePdo()
             ->join('journal_entries as j', 'j.id', '=', 'sc.journal_entry_id')
             ->leftJoin('journal_entries as undo', static function (JoinClause $join) use ($through): void {
@@ -128,9 +169,9 @@ final class SupplierCredit
                 if ($through !== null) {
                     $join->where('undo.posting_date', '<=', $through);
                 }
-            })->where('j.kind', 'posting')->whereNull('undo.id')->where('j.source_type', self::REFUND)
+            })->where('j.kind', 'posting')->whereNull('undo.id')->where('j.source_type', $source)
             ->when($through !== null, fn ($q) => $q->where('j.posting_date', '<=', $through))
             ->whereIn('sc.bill_key', $keys)->groupBy('sc.bill_key')
-            ->selectRaw('sc.bill_key, SUM(sc.amount_bdt) AS amount')->pluck('amount', 'bill_key')->all();
+            ->selectRaw("sc.bill_key, SUM(CASE WHEN sc.side = 'credit' THEN sc.amount_bdt ELSE -sc.amount_bdt END) AS amount")->pluck('amount', 'bill_key')->all();
     }
 }

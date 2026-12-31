@@ -213,7 +213,7 @@ final class TradeRegisterReport
                 'journal_entry_id' => $journalEntryId,
                 'posting_date' => $postingDate,
                 'posted_amount' => $amount,
-                'transfer' => BigDecimal::of($docKeyField === 'invoice_key' ? ($row['credit_movement_bdt'] ?? '0.00') : '0.00')->toScale(2),
+                'transfer' => BigDecimal::of($row['credit_movement_bdt'] ?? '0.00')->toScale(2),
                 'refunded' => BigDecimal::of($row['refunded_bdt'] ?? '0.00')->toScale(2),
                 'credited' => BigDecimal::of($docKeyField === 'invoice_key' ? ($row['credited_bdt'] ?? '0.00') : ($row['debited_bdt'] ?? '0.00'))->toScale(2),
             ];
@@ -332,7 +332,7 @@ final class TradeRegisterReport
                 'journal_entry_id' => $doc['journal_entry_id'],
                 'posting_date' => $doc['posting_date'],
                 'posted_amount_bdt' => (string) $doc['posted_amount'],
-                ...($docKeyField === 'invoice_key' ? ['credit_movement_bdt' => (string) $doc['transfer'], 'credited_bdt' => (string) $doc['credited'], 'refunded_bdt' => (string) $doc['refunded']] : ['debited_bdt' => (string) $doc['credited'], 'refunded_bdt' => (string) $doc['refunded']]),
+                ...($docKeyField === 'invoice_key' ? ['credit_movement_bdt' => (string) $doc['transfer'], 'credited_bdt' => (string) $doc['credited'], 'refunded_bdt' => (string) $doc['refunded']] : ['debited_bdt' => (string) $doc['credited'], 'refunded_bdt' => (string) $doc['refunded'], 'credit_movement_bdt' => (string) $doc['transfer']]),
                 'effective_amount_bdt' => (string) $effectiveAmount,
                 'settled_bdt' => (string) $settledAmount,
                 'outstanding_bdt' => (string) $outstanding,
