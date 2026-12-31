@@ -1062,6 +1062,8 @@ final class CustomerSettlementService
         }
 
         $posting = $this->connection->table('sales_delivery_postings')->useWritePdo()
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('stock_ledger_entries as undo')
+                ->whereRaw('undo.source_id = sales_delivery_postings.delivery_key::text')->where('undo.source_type', SalesDeliveryReversal::STOCK))
             ->where('delivery_key', $deliveryKey)->where('order_key', $orderKey)
             ->sharedLock()->first(['delivery_key', 'delivery_version', 'delivery_hash']);
         if ($posting === null || $this->identity($posting->delivery_version) !== $expectedDeliveryVersion) {

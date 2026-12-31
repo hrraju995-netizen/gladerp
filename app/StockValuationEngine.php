@@ -68,6 +68,12 @@ final class StockValuationEngine
         /** @var array<int, array{qty: StockQuantity, value: BigDecimal, unit_cost: string, returned: StockQuantity, reversed: BigDecimal}> $valuedDeliveryIssues */
         $valuedDeliveryIssues = [];
         $returnLayers = [];
+        $restore = [];
+        foreach ($ordered as $movement) {
+            if ($movement['source_type'] === SalesDeliveryReversal::STOCK) {
+                $restore[$movement['source_id']][$movement['source_line']] = true;
+            }
+        }
 
         /** @var list<int> $uncostedEntryIds */
         $uncostedEntryIds = [];
@@ -104,7 +110,23 @@ final class StockValuationEngine
             $effectiveUnitCost = null;
             $isScopeWarehouse = $filterWarehouseId === null || $filterWarehouseId === $warehouseId;
 
-            if ($kind === StockMovementKind::Opening || $kind === StockMovementKind::Receipt) {
+            if ($entry['source_type'] === SalesDeliveryReversal::STOCK) {
+                $saved = $restore[$entry['source_id']][$entry['source_line']] ?? null;
+                if (! is_array($saved) || $kind !== StockMovementKind::Receipt || $saved['warehouse'] !== $warehouseId
+                    || $saved['product'] !== $productId || $saved['qty'] !== $qty->decimal()
+                    || $saved['pool']['qty']->decimal() !== $bucket['qty']->plus($qty)->decimal()) {
+                    throw new DomainException('Delivery reversal does not match the original issue.');
+                }
+                $bucket = $saved['pool'];
+                $movementCost = $saved['cost'];
+                if ($movementCost !== null) {
+                    $effectiveUnitCost = self::divideMoneyPerUnit($movementCost, $qty);
+                    if ($isScopeWarehouse) {
+                        $grossCogs = $grossCogs->minus($movementCost);
+                    }
+                }
+                unset($restore[$entry['source_id']][$entry['source_line']], $valuedDeliveryIssues[$saved['id']]);
+            } elseif ($kind === StockMovementKind::Opening || $kind === StockMovementKind::Receipt) {
                 $unitCost = self::resolveInboundUnitCost(
                     $entry,
                     $inboundUnitCostsByEntryId,
@@ -218,6 +240,11 @@ final class StockValuationEngine
                     'remaining_value' => $movementCost,
                 ];
             } else {
+                $saveIssue = $entry['source_type'] === 'delivery' && isset($restore[$entry['source_id']][$entry['source_line']]);
+                if ($saveIssue) {
+                    $restore[$entry['source_id']][$entry['source_line']] = ['pool' => $bucket, 'warehouse' => $warehouseId,
+                        'product' => $productId, 'qty' => $qty->decimal(), 'id' => $id, 'cost' => null];
+                }
                 // Outbound movement: issue or transfer_dispatch
                 $remainingAfter = $bucket['qty']->minus($qty);
                 if (isset($incompleteBuckets[$warehouseId][$productId])) {
@@ -247,6 +274,9 @@ final class StockValuationEngine
                             'remaining_value' => $movementCost,
                         ];
                     } elseif ($entry['source_type'] === 'delivery') {
+                        if ($saveIssue) {
+                            $restore[$entry['source_id']][$entry['source_line']]['cost'] = $movementCost;
+                        }
                         $valuedDeliveryIssues[$id] = [
                             'returned' => $zeroQty,
                             'reversed' => $zeroMoney,

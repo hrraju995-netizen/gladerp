@@ -17,7 +17,7 @@ use Throwable;
 final class TradeFulfilmentDraftService
 {
     public function __construct(private Connection $connection, private Gate $gate,
-        private ?StockPostingAuthorization $postingAuthorization = null) {}
+        private ?StockPostingAuthorization $postingAuthorization = null, private ?FinancialPostingAuthorization $finance = null) {}
 
     /** Unrouted. The posting policy must independently verify period, costing and posting authority. */
     public function postGoodsReceipt(Request $request, string $orderKey, string $receiptKey, int $expectedVersion): GoodsReceiptPostingPlan
@@ -238,7 +238,8 @@ final class TradeFulfilmentDraftService
                 $totals = array_fill_keys(array_column($lines, 'order_line_key'), '0');
                 $orderDeliveries = $this->connection->table('trade_fulfilment_drafts')->where('order_key', $orderKey)
                     ->where('order_kind', $kind->value)->selectRaw('draft_key::text');
-                foreach ($issues->whereIn('source_id', $orderDeliveries)->whereIn('source_line', array_keys($totals))
+                foreach ($issues->whereNotIn('source_id', $this->connection->table('stock_ledger_entries as undo')->select('undo.source_id')->where('undo.source_type', SalesDeliveryReversal::STOCK))
+                    ->whereIn('source_id', $orderDeliveries)->whereIn('source_line', array_keys($totals))
                     ->groupBy('source_line')->selectRaw('source_line, SUM(quantity)::text AS total')->get() as $total) {
                     $totals[$total->source_line] = $total->total;
                 }
@@ -1091,6 +1092,23 @@ final class TradeFulfilmentDraftService
         return ['allocation_key' => $allocationKey, 'replayed' => $replayed, 'remaining_by_line' => $remaining];
     }
 
+    /** @return array{journal_entry_id:int,replayed:bool} */
+    public function reverseSalesDelivery(Request $request, string $orderKey, string $deliveryKey, string $key, string $reason): array
+    {
+        $this->gate->forUser($request->user('web'))->authorize('accounting.journals.reverse');
+        if (! $this->postingAuthorization || ! $this->finance || ! preg_match(SupplierPaymentDocument::UUID_V4_PATTERN, $key)) {
+            throw new DomainException('Delivery reversal authorization and key required.');
+        }
+
+        return $this->withLockedDocument($request, TradeOrderKind::Sales, $orderKey, $deliveryKey, 'post',
+            function (TradeOrderDocument $order, TradeFulfilmentDraft $draft, int $actor) use ($request, $key, $reason): array {
+                $this->gate->forUser($request->user('web'))->authorize('accounting.journals.reverse');
+
+                return (new SalesDeliveryReversal($this->connection, $this->postingAuthorization, $this->finance))
+                    ->post($order, $draft, $actor, $key, trim($reason));
+            }, 'Delivery reversal could not be confirmed.');
+    }
+
     public function salesDeliveryBalances(Request $request, string $orderKey, ?string $draftKey = null, ?int $expectedVersion = null): array
     {
         $this->gate->forUser($request->user('web'))->authorize('sales.orders.view');
@@ -1141,10 +1159,21 @@ final class TradeFulfilmentDraftService
                     }
                     $hashes[$row->source_id][$row->source_line] = $row->request_hash;
                 }
-                $markers = (clone $orderDrafts)->join('sales_delivery_postings as posting', 'posting.delivery_key', '=', 'trade_fulfilment_drafts.draft_key');
+                $markers = (clone $orderDrafts)->join('sales_delivery_postings as posting', 'posting.delivery_key', '=', 'trade_fulfilment_drafts.draft_key')
+                    ->leftJoin('journal_entries as correction', function ($join): void {
+                        $join->whereRaw('posting.delivery_key::text = correction.source_id')
+                            ->where('correction.source_type', SalesDeliveryCogs::SOURCE)->where('correction.kind', 'reversal');
+                    });
+                $deliveries = [];
                 $postings = [];
-                foreach ($markers->get(['trade_fulfilment_drafts.*', 'posting.actor_id', 'posting.delivery_version', 'posting.delivery_hash']) as $stored) {
+                foreach ($markers->get(['trade_fulfilment_drafts.*', 'posting.actor_id', 'posting.delivery_version', 'posting.delivery_hash', 'correction.id as correction_id']) as $stored) {
                     $key = $stored->draft_key;
+                    $deliveries[$key] = $stored->correction_id ?? null;
+                    if (isset($stored->correction_id)) {
+                        unset($hashes[$key]);
+
+                        continue;
+                    }
                     $postings[] = ['delivery' => $this->restoreDraft($stored, $order),
                         'posted_version' => $this->identity($stored->delivery_version), 'posted_request_hash' => $stored->delivery_hash,
                         'actor_id' => $this->identity($stored->actor_id), 'issue_hashes' => $hashes[$key] ?? []];
@@ -1162,7 +1191,7 @@ final class TradeFulfilmentDraftService
                     $stock = $this->deliveryStockComparison($draft);
                 }
 
-                return ['order' => $order, 'balances' => $balances, 'comparison' => $comparison, 'stock' => $stock];
+                return ['order' => $order, 'balances' => $balances, 'comparison' => $comparison, 'stock' => $stock, 'deliveries' => $deliveries];
             }, 'Delivery balances could not be verified.', $draftKey);
     }
 

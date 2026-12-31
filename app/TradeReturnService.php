@@ -695,6 +695,8 @@ final class TradeReturnService
             ? $this->connection->table('goods_receipt_postings')->useWritePdo()
                 ->where('receipt_key', $fulfilmentKey)->where('order_key', $orderKey)->lockForUpdate()->first(['receipt_version'])
             : $this->connection->table('sales_delivery_postings')->useWritePdo()
+                ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('stock_ledger_entries as undo')
+                    ->whereRaw('undo.source_id = sales_delivery_postings.delivery_key::text')->where('undo.source_type', SalesDeliveryReversal::STOCK))
                 ->where('delivery_key', $fulfilmentKey)->where('order_key', $orderKey)->lockForUpdate()->first(['delivery_version']);
 
         $postedVersion = $posting === null

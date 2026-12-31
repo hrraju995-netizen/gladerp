@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Unit;
 
+use App\FinancialPostingAuthorization;
 use App\Models\User;
+use App\PostedJournalEntry;
 use App\SalesDeliveryBalance;
 use App\SalesDeliveryPostingPlan;
 use App\StockMovementKind;
@@ -27,6 +29,7 @@ use Illuminate\Database\Query\Processors\PostgresProcessor;
 use Illuminate\Http\Request;
 use Illuminate\Session\ArraySessionHandler;
 use Illuminate\Session\Store;
+use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
@@ -157,6 +160,32 @@ class SalesDeliveryPostingTest extends TestCase
         }
     }
 
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function test_delivery_correction_restores_stock_and_cost_once_and_rejects_dependencies(): void
+    {
+        Carbon::setTestNow('2026-12-19 10:00:00');
+        $order = $this->approvedSalesOrder();
+        $draft = $this->approvedDelivery($order, '4.500000');
+        foreach (['fresh', 'replay', 'invoice', 'return', 'later', 'conflict', 'failed', 'tampered'] as $case) {
+            [$service, $request, $trace] = $this->postingFixture($order, $draft, 'undo_'.$case);
+            try {
+                $result = $service->reverseSalesDelivery($request, self::ORDER, self::DELIVERY, self::LINE_1, 'Wrong shipment');
+                $this->assertContains($case, ['fresh', 'replay']);
+                $this->assertSame(['journal_entry_id' => 72, 'replayed' => $case === 'replay'], $result);
+                $this->assertCount($case === 'fresh' ? 3 : 0, $trace->writes);
+                if ($case === 'fresh') {
+                    $this->assertSame(['5.500000', '10.000000'], $trace->beforeAfter);
+                    $this->assertSame([51, '450.00', 'credit', 12, '450.00', 'debit'], $trace->journal);
+                }
+            } catch (RuntimeException) {
+                $this->assertNotContains($case, ['fresh', 'replay'], $case);
+                $this->assertCount($case === 'failed' ? 3 : 0, $trace->writes);
+            }
+            $this->assertSame([], $trace->unexpected);
+        }
+    }
+
     private function approvedSalesOrder(): TradeOrderDocument
     {
         return TradeOrderDocument::draft(
@@ -214,6 +243,46 @@ class SalesDeliveryPostingTest extends TestCase
             ): array {
                 if ($readPdo) {
                     $trace->unexpected[] = 'read replica';
+                }
+                if (str_starts_with($mode, 'undo_')) {
+                    $cost = PostedJournalEntry::posting(71, self::ORDER, 'sales_delivery_cogs', self::DELIVERY, '2026-12-10', 9, [
+                        ['account_id' => 51, 'side' => 'debit', 'amount_bdt' => '450.00'],
+                        ['account_id' => 12, 'side' => 'credit', 'amount_bdt' => '450.00'],
+                    ]);
+                    if (str_contains($sql, 'from "sales_invoice_drafts"')) {
+                        return $mode === 'undo_invoice' ? [(object) ['invoice_key' => self::LINE_1]] : [];
+                    }
+                    if (str_contains($sql, 'from "trade_return_drafts"')) {
+                        return $mode === 'undo_return' ? [(object) ['return_key' => self::LINE_1]] : [];
+                    }
+                    if (str_contains($sql, 'from "journal_entry_lines"')) {
+                        return array_map(static fn (array $line): object => (object) $line, $cost->lines);
+                    }
+                    if (str_contains($sql, 'from "journal_entries"')) {
+                        if (str_contains($sql, 'reverses_entry_id')) {
+                            return in_array($mode, ['undo_replay', 'undo_conflict'], true) ? [(object) [
+                                'id' => 72, 'posted_by' => 9, 'posting_date' => '2026-12-19',
+                                'request_hash' => $mode === 'undo_conflict' ? 'bad' : $cost->reverse(72, self::LINE_1, '2026-12-19', 9, 'Wrong shipment')->fingerprint(),
+                            ]] : [];
+                        }
+
+                        return [(object) ['id' => 71, 'entry_key' => self::ORDER, 'source_type' => $cost->sourceType, 'source_id' => self::DELIVERY,
+                            'posting_date' => $cost->postingDate, 'posted_by' => 9, 'request_hash' => $cost->fingerprint(), 'balanced_total_bdt' => '450.00']];
+                    }
+                    if (str_contains($sql, 'from "stock_ledger_entries"')) {
+                        if (str_contains($sql, '"id" >')) {
+                            return $mode === 'undo_later' ? [(object) ['id' => 55]] : [];
+                        }
+                        $common = ['source_line' => self::LINE_1, 'actor_id' => 9, 'warehouse_id' => 2, 'product_id' => 55, 'quantity' => '4.500000'];
+                        $rows = [(object) ($common + ['id' => 31, 'kind' => 'issue', 'source_type' => 'delivery', 'on_hand_before' => '10.000000',
+                            'on_hand_after' => '5.500000', 'request_hash' => $mode === 'undo_tampered' ? 'bad' : $issueFingerprint])];
+                        if ($mode === 'undo_replay') {
+                            $receipt = new StockPostingRequest(StockMovementKind::Receipt, 9, 55, 2, 'delivery_reversal', self::DELIVERY, self::LINE_1, '4.500000');
+                            $rows[] = (object) ($common + ['id' => 32, 'kind' => 'receipt', 'source_type' => 'delivery_reversal', 'request_hash' => $receipt->fingerprint()]);
+                        }
+
+                        return $rows;
+                    }
                 }
                 if (str_contains($sql, 'from "users"')) {
                     return [(object) $this->account()];
@@ -323,7 +392,7 @@ class SalesDeliveryPostingTest extends TestCase
                     ]] : [];
                 }
                 if (str_contains($sql, 'from "sales_delivery_postings"')) {
-                    return $mode === 'replay' ? [(object) [
+                    return ($mode === 'replay' || str_starts_with($mode, 'undo_')) ? [(object) [
                         'delivery_key' => self::DELIVERY,
                         'order_key' => self::ORDER,
                         'actor_id' => 9,
@@ -338,6 +407,11 @@ class SalesDeliveryPostingTest extends TestCase
         );
         $connection->method('selectFromWriteConnection')->willReturnCallback(function (string $sql, array $bindings) use ($trace): array {
             $trace->writes[] = $sql;
+            if ($bindings[1] === 'reversal') {
+                $this->assertSame([71, 'Wrong shipment', 'sales_delivery_cogs', self::DELIVERY], array_slice($bindings, 2, 4));
+
+                return [(object) ['id' => 72]];
+            }
             $this->assertSame(['posting', 'sales_delivery_cogs', self::DELIVERY], array_slice($bindings, 1, 3));
 
             return [(object) ['id' => 71]];
@@ -347,7 +421,7 @@ class SalesDeliveryPostingTest extends TestCase
             if (str_contains($sql, 'insert into "journal_entry_lines"')) {
                 $trace->journal = [$bindings[0], $bindings[1], $bindings[7], $bindings[9], $bindings[10], $bindings[16]];
 
-                return $mode !== 'journal_failure';
+                return ! in_array($mode, ['journal_failure', 'undo_failed'], true);
             }
             if (str_contains($sql, 'insert into "stock_ledger_entries"')) {
                 $trace->beforeAfter = [$bindings[9], $bindings[10]];
@@ -358,8 +432,8 @@ class SalesDeliveryPostingTest extends TestCase
 
         $gate = $this->createMock(Gate::class);
         $request = $this->request();
-        $gate->expects($this->exactly(2))->method('forUser')->with($request->user('web'))->willReturnSelf();
-        $gate->expects($this->exactly(2))->method('authorize')->willReturnCallback(static function (string $ability) use ($trace): Response {
+        $gate->expects($this->exactly(str_starts_with($mode, 'undo_') ? 4 : 2))->method('forUser')->with($request->user('web'))->willReturnSelf();
+        $gate->expects($this->exactly(str_starts_with($mode, 'undo_') ? 4 : 2))->method('authorize')->willReturnCallback(static function (string $ability) use ($trace): Response {
             $trace->abilities[] = $ability;
 
             return Response::allow();
@@ -367,7 +441,7 @@ class SalesDeliveryPostingTest extends TestCase
 
         $policy = $this->createMock(StockPostingAuthorization::class);
 
-        return [new TradeFulfilmentDraftService($connection, $gate, $policy), $request, $trace];
+        return [new TradeFulfilmentDraftService($connection, $gate, $policy, $this->createMock(FinancialPostingAuthorization::class)), $request, $trace];
     }
 
     /** @return array<string, mixed> */

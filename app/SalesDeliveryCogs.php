@@ -12,7 +12,7 @@ use Illuminate\Support\Str;
 /** Called under the delivery's existing product, warehouse and document locks. */
 final class SalesDeliveryCogs
 {
-    private const SOURCE = 'sales_delivery_cogs';
+    public const SOURCE = 'sales_delivery_cogs';
 
     public const RETURN_SOURCE = 'sales_return_cogs';
 

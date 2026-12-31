@@ -12,6 +12,7 @@ use Closure;
 use DomainException;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Crypt;
@@ -35,6 +36,25 @@ final class TradeFulfilmentDraftController
             $service->browse($request, $type, $order, (int) ($data['page'] ?? 1),
                 $state, $postedOnly), 200, ['Cache-Control' => 'no-store'],
         ));
+    }
+
+    public function reverseDelivery(Request $request, string $order, string $delivery): JsonResponse|RedirectResponse
+    {
+        Gate::authorize('sales.fulfilments.post');
+        Gate::authorize('accounting.journals.reverse');
+        $this->keys($order, $delivery);
+        $payload = $request->validate(['reversal_key' => ['required', 'uuid:4'], 'reason' => ['required', 'string', 'max:1000', 'not_regex:/[[:cntrl:]]/u']]);
+        try {
+            $result = app(TradeFulfilmentDraftService::class)->reverseSalesDelivery($request, $order, $delivery, $payload['reversal_key'], $payload['reason']);
+        } catch (DomainException|RuntimeException) {
+            $message = 'Delivery reversal not confirmed. Check invoices, returns, later stock movements and the accounting period.';
+
+            return $request->expectsJson() ? response()->json(['message' => $message], 409)
+                : back()->withErrors(['reversal' => $message])->with('delivery_retry', ['delivery' => $delivery, 'key' => $payload['reversal_key']]);
+        }
+
+        return $request->expectsJson() ? response()->json(['data' => $result], $result['replayed'] ? 200 : 201)
+            : back()->with('delivery_status', 'Delivery reversed in journal #'.$result['journal_entry_id']);
     }
 
     public function deliveryBalances(Request $request, string $kind, string $order, ?string $draft = null): Response

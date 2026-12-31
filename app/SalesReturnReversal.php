@@ -42,7 +42,7 @@ final class SalesReturnReversal
                 || $row->posting_date !== $return->returnDate) {
                 throw new DomainException('Invalid return journal scope.');
             }
-            $journals[$row->source_type] = $this->original($row);
+            $journals[$row->source_type] = (new SalesJournalWriter($this->connection))->original($row);
             $undo = $this->connection->table('journal_entries')->useWritePdo()
                 ->where('reverses_entry_id', $row->id)->lockForUpdate()->first();
             if ($undo) {
@@ -93,25 +93,6 @@ final class SalesReturnReversal
         $noteId = $note ? $writer->insert($note->reverse($note->entryId + 1, (string) Str::uuid(), $date, $actor, $reason), $now) : null;
 
         return ['cogs_reversal_id' => $costId, 'credit_note_reversal_id' => $noteId, 'replayed' => false];
-    }
-
-    private function original(object $row): PostedJournalEntry
-    {
-        $lines = [];
-        foreach ($this->connection->table('journal_entry_lines')->useWritePdo()
-            ->where('journal_entry_id', $row->id)->orderBy('line_number')->sharedLock()->get() as $line) {
-            if ((int) $line->line_number !== count($lines) + 1) {
-                throw new DomainException('Invalid journal sequence.');
-            }
-            $lines[] = (array) $line;
-        }
-        $journal = PostedJournalEntry::posting((int) $row->id, $row->entry_key, $row->source_type, $row->source_id,
-            $row->posting_date, (int) $row->posted_by, $lines);
-        if ($row->balanced_total_bdt !== $journal->balancedTotalBdt || ! hash_equals($row->request_hash, $journal->fingerprint())) {
-            throw new DomainException('Return journal requires reconciliation.');
-        }
-
-        return $journal;
     }
 
     private function lockUnusedNote(TradeReturnDocument $return, PostedJournalEntry $note): void

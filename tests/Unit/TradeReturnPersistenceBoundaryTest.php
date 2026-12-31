@@ -394,6 +394,11 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
             if ($readPdo) {
                 $trace->unexpected[] = 'read replica';
             }
+            if (str_contains($sql, 'from "sales_delivery_postings"')) {
+                $this->assertContains('delivery_reversal', $bindings);
+
+                return [(object) ['delivery_version' => 3]];
+            }
             if (str_starts_with($mode, 'undo_')) {
                 $cost = PostedJournalEntry::posting(110, self::LINE_1, 'sales_return_cogs', self::RETURN_KEY, '2026-12-11', 9, [
                     ['account_id' => 102, 'amount_bdt' => '250.00', 'side' => 'debit'],
@@ -579,9 +584,6 @@ class TradeReturnPersistenceBoundaryTest extends TestCase
             }
             if (str_contains($sql, 'from "goods_receipt_postings"')) {
                 return [(object) ['receipt_version' => 3]];
-            }
-            if (str_contains($sql, 'from "sales_delivery_postings"')) {
-                return [(object) ['delivery_version' => 3]];
             }
             if (str_contains($sql, 'from "trade_fulfilment_draft_lines"')) {
                 return [(object) ['order_line_key' => self::LINE_1, 'product_id' => 10, 'quantity' => '10.000000']];

@@ -4,7 +4,10 @@ use App\Http\AuthenticationJsonResponse;
 use App\Http\TradeFulfilmentDraftController;
 use Illuminate\Support\Facades\Route;
 
-/** Inactive: no provider/bootstrap includes this bundle; no permission grants or posting. */
+Route::post('sales/orders/{order}/deliveries/{delivery}/reverse', [TradeFulfilmentDraftController::class, 'reverseDelivery'])
+    ->middleware(['web', 'auth:web', 'account.active', 'auth.mfa'])
+    ->whereUuid('order')->whereUuid('delivery')->name('sales.deliveries.reverse');
+
 Route::middleware([AuthenticationJsonResponse::class, 'web', 'auth:web', 'account.active', 'auth.mfa'])
     ->prefix('trade/{kind}/orders/{order}/fulfilment-drafts')
     ->where(['kind' => 'purchase|sales'])->whereUuid('order')->name('trade.fulfilment-drafts.')

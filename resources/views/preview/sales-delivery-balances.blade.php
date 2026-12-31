@@ -7,6 +7,32 @@
 <section class="panel product-catalog">
     <h2>Order <code>{{ $order->orderKey }}</code></h2>
     <p>Warehouse {{ $order->warehouseId }} · Order version {{ $order->workflow->version }}</p>
+    @if(session('delivery_status'))
+        <p role="status">{{ session('delivery_status') }}</p>
+    @endif
+    @if(isset($errors) && $errors->any())
+        <p role="alert">{{ $errors->first() }}</p>
+    @endif
+    @foreach($deliveries ?? [] as $key => $correction)
+        @if($correction)
+            <p>Delivery <code>{{ $key }}</code> reversed in journal #{{ $correction }}</p>
+        @elseif(\Illuminate\Support\Facades\Route::has('sales.deliveries.reverse'))
+            @can('sales.fulfilments.post')
+                @can('accounting.journals.reverse')
+                    <details>
+                        <summary>Reverse delivery <code>{{ $key }}</code></summary>
+                        <p>Restore all issued stock and reverse the original cost of goods sold. Resolve linked invoices and returns first.</p>
+                        <form method="post" action="{{ route('sales.deliveries.reverse', [$order->orderKey, $key]) }}">
+                            @csrf
+                            <input type="hidden" name="reversal_key" value="{{ session('delivery_retry.delivery') === $key ? session('delivery_retry.key') : \Illuminate\Support\Str::uuid() }}">
+                            <label>Reason <input name="reason" required maxlength="1000"></label>
+                            <button type="submit">Confirm full reversal</button>
+                        </form>
+                    </details>
+                @endcan
+            @endcan
+        @endif
+    @endforeach
     @if($comparison)
         <p>Saved Delivery draft <code>{{ $comparison['key'] }}</code> · Version {{ $comparison['version'] }}</p>
         @php($excessLines = array_filter($comparison['lines'], static fn (array $line): bool => $line['exceeds']))
@@ -39,7 +65,33 @@
         <table>
             <caption>Order quantities by line. Stock availability and release approval are checked separately.</caption>
             <thead><tr><th scope="col">Product ID</th><th scope="col">Order line</th><th scope="col">Ordered</th><th scope="col">Delivered</th><th scope="col">Remaining</th>
-                @if($comparison)<th scope="col">Draft quantity</th><th scope="col">Quantity check</th>@endif
+                @if(session('delivery_status'))
+        <p role="status">{{ session('delivery_status') }}</p>
+    @endif
+    @if(isset($errors) && $errors->any())
+        <p role="alert">{{ $errors->first() }}</p>
+    @endif
+    @foreach($deliveries ?? [] as $key => $correction)
+        @if($correction)
+            <p>Delivery <code>{{ $key }}</code> reversed in journal #{{ $correction }}</p>
+        @elseif(\Illuminate\Support\Facades\Route::has('sales.deliveries.reverse'))
+            @can('sales.fulfilments.post')
+                @can('accounting.journals.reverse')
+                    <details>
+                        <summary>Reverse delivery <code>{{ $key }}</code></summary>
+                        <p>Restore all issued stock and reverse the original cost of goods sold. Resolve linked invoices and returns first.</p>
+                        <form method="post" action="{{ route('sales.deliveries.reverse', [$order->orderKey, $key]) }}">
+                            @csrf
+                            <input type="hidden" name="reversal_key" value="{{ session('delivery_retry.delivery') === $key ? session('delivery_retry.key') : \Illuminate\Support\Str::uuid() }}">
+                            <label>Reason <input name="reason" required maxlength="1000"></label>
+                            <button type="submit">Confirm full reversal</button>
+                        </form>
+                    </details>
+                @endcan
+            @endcan
+        @endif
+    @endforeach
+    @if($comparison)<th scope="col">Draft quantity</th><th scope="col">Quantity check</th>@endif
             </tr></thead>
             <tbody>
                 @foreach($order->lines as $line)
@@ -47,7 +99,33 @@
                         <td>{{ $balances[$line['line_key']]['ordered'] }}</td>
                         <td>{{ $balances[$line['line_key']]['delivered'] }}</td>
                         <td>{{ $balances[$line['line_key']]['remaining'] }}</td>
-                        @if($comparison)
+                        @if(session('delivery_status'))
+        <p role="status">{{ session('delivery_status') }}</p>
+    @endif
+    @if(isset($errors) && $errors->any())
+        <p role="alert">{{ $errors->first() }}</p>
+    @endif
+    @foreach($deliveries ?? [] as $key => $correction)
+        @if($correction)
+            <p>Delivery <code>{{ $key }}</code> reversed in journal #{{ $correction }}</p>
+        @elseif(\Illuminate\Support\Facades\Route::has('sales.deliveries.reverse'))
+            @can('sales.fulfilments.post')
+                @can('accounting.journals.reverse')
+                    <details>
+                        <summary>Reverse delivery <code>{{ $key }}</code></summary>
+                        <p>Restore all issued stock and reverse the original cost of goods sold. Resolve linked invoices and returns first.</p>
+                        <form method="post" action="{{ route('sales.deliveries.reverse', [$order->orderKey, $key]) }}">
+                            @csrf
+                            <input type="hidden" name="reversal_key" value="{{ session('delivery_retry.delivery') === $key ? session('delivery_retry.key') : \Illuminate\Support\Str::uuid() }}">
+                            <label>Reason <input name="reason" required maxlength="1000"></label>
+                            <button type="submit">Confirm full reversal</button>
+                        </form>
+                    </details>
+                @endcan
+            @endcan
+        @endif
+    @endforeach
+    @if($comparison)
                             @isset($comparison['lines'][$line['line_key']])
                                 @php($check = $comparison['lines'][$line['line_key']])
                                 <td>{{ $check['requested'] }}</td>

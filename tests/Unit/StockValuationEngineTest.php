@@ -11,6 +11,24 @@ use PHPUnit\Framework\TestCase;
 
 class StockValuationEngineTest extends TestCase
 {
+    public function test_delivery_reversal_restores_cost_layers_before_replacement_delivery(): void
+    {
+        $products = [10 => ['code' => 'A', 'name' => 'A', 'unit' => 'kg']];
+        $entries = [];
+        foreach (['opening_stock', 'goods_receipt', 'delivery', 'delivery_reversal', 'delivery'] as $i => $source) {
+            $entries[] = ['id' => $i + 1, 'source_type' => $source, 'source_id' => $i === 3 ? 'D2' : 'D'.$i, 'source_line' => 'L1',
+                'kind' => $i === 0 ? 'opening' : ($source === 'delivery' ? 'issue' : 'receipt'),
+                'product_id' => 10, 'warehouse_id' => 1, 'quantity' => '1.000000', 'recorded_at' => '2026-12-01'];
+        }
+        foreach (InventoryCostingMethod::cases() as $method) {
+            $before = StockValuationEngine::evaluate($products, array_slice($entries, 0, 4), [1 => '10.00', 2 => '30.00'], $method);
+            $this->assertSame('0.00', $before['net_cogs_bdt']);
+            $this->assertSame('40.00', $before['closing_on_hand_value_bdt']);
+            $after = StockValuationEngine::evaluate($products, $entries, [1 => '10.00', 2 => '30.00'], $method);
+            $this->assertSame($method === InventoryCostingMethod::WeightedAverage ? '20.00' : '10.00', $after['net_cogs_bdt']);
+        }
+    }
+
     public function test_partial_returns_clear_the_original_issue_value_without_rounding_drift(): void
     {
         $products = [10 => ['code' => 'A', 'name' => 'A', 'unit' => 'kg']];
