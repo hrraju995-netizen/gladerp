@@ -257,6 +257,11 @@ final class SupplierSettlementController
         return back()->with('supplier_credit_status', ($apply ? 'Credit applied in journal #' : 'Refund received in journal #').$response->getData(true)['data']['journal_entry_id']);
     }
 
+    public function reverseSupplierRefund(Request $request, string $entry, string $refund): JsonResponse|RedirectResponse
+    {
+        return $this->reverse($request, $entry, $refund, null, true);
+    }
+
     public function reverseCreditApplication(Request $request, string $entry, string $application): JsonResponse|RedirectResponse
     {
         return $this->reverse($request, $entry, null, $application);
@@ -267,7 +272,7 @@ final class SupplierSettlementController
         return $this->reverse($request, $entry, $refund, null);
     }
 
-    private function reverse(Request $request, string $entry, ?string $refund, ?string $application): JsonResponse|RedirectResponse
+    private function reverse(Request $request, string $entry, ?string $refund, ?string $application, bool $supplierCredit = false): JsonResponse|RedirectResponse
     {
         Gate::authorize('accounting.journals.reverse');
         $data = Validator::make([
@@ -281,7 +286,7 @@ final class SupplierSettlementController
             'payload.reason' => ['required', 'string', 'max:1000', 'not_regex:/[[:cntrl:]]/u', 'regex:/\S/u'],
         ])->validate();
 
-        $response = $this->respond(function (SupplierSettlementService $service) use ($request, $data, $refund, $application): JsonResponse {
+        $response = $this->respond(function (SupplierSettlementService $service) use ($request, $data, $refund, $application, $supplierCredit): JsonResponse {
             $payload = $data['payload'];
             $result = $service->reversePostedJournalEntry(
                 $request,
@@ -291,6 +296,7 @@ final class SupplierSettlementController
                 $payload['reason'],
                 $refund,
                 $application,
+                $supplierCredit,
             );
 
             return new JsonResponse(['data' => $result], $result['replayed'] ? 200 : 201, ['Cache-Control' => 'no-store']);
@@ -300,12 +306,14 @@ final class SupplierSettlementController
         }
         if (! $response->isSuccessful()) {
             return back()->withErrors(['reversal' => 'Reversal not confirmed. Check the original journal before retrying.'])
-                ->with('reversal_retry', ['refund' => $refund, 'application' => $application, 'key' => $data['payload']['reversal_entry_key']]);
+                ->with($supplierCredit ? 'supplier_reversal_retry' : 'reversal_retry', ['refund' => $refund, 'application' => $application, 'key' => $data['payload']['reversal_entry_key']]);
         }
 
         $label = $application === null ? 'Refund' : 'Credit application';
 
-        return back()->with($application === null ? 'refund_status' : 'application_status', $label.' reversed in journal #'.$response->getData(true)['data']['reversal_entry_id']);
+        $status = $supplierCredit ? 'supplier_credit_status' : ($application === null ? 'refund_status' : 'application_status');
+
+        return back()->with($status, $label.' reversed in journal #'.$response->getData(true)['data']['reversal_entry_id']);
     }
 
     /** @return array<string, mixed> */

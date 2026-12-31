@@ -386,6 +386,15 @@ class SupplierStatementPresentationTest extends TestCase
         $this->assertStringContainsString(route('purchase.debit-notes.apply', [$bill, $note]), $html);
         $this->assertStringContainsString('name="target_bill_key"', $html);
         $this->assertStringContainsString('200.00 BDT due', $html);
+        $data['lines'] = [['entry_id' => 102, 'entry_key' => $note, 'kind' => 'posting', 'source_type' => 'supplier_credit_refund', 'posting_date' => '2026-12-15', 'source_id' => $bill.':'.$note, 'account_id' => 201, 'account_code' => 'AP', 'reverses_entry_id' => null, 'bill_key' => $bill, 'credit_bdt' => '40.00', 'debit_bdt' => '0.00', 'running_payable_bdt' => '-110.00']];
+        $data['active_supplier_credits'] = [102 => ['credit' => $bill]];
+        $this->assertStringNotContainsString('Reverse supplier refund', view('preview.supplier-statement', $data)->render());
+        Gate::define('accounting.journals.reverse', static fn (?object $user = null): bool => true);
+        $html = view('preview.supplier-statement', $data)->render();
+        $this->assertStringContainsString(route('purchase.debit-notes.refunds.reverse', [102, $note]), $html);
+        $this->assertStringContainsString('name="reason"', $html);
+        $data['active_supplier_credits'] = [];
+        $this->assertStringNotContainsString('Reverse supplier refund', view('preview.supplier-statement', $data)->render());
         $this->assertStringContainsString('max="150.00"', $html);
         $this->assertStringContainsString('name="_token"', $html);
     }

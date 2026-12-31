@@ -61,7 +61,7 @@ final class GeneralLedgerReport
         $totalBilled = BigDecimal::zero()->toScale(2);
         $totalDebited = BigDecimal::of('0.00');
         $totalRefunded = BigDecimal::of('0.00');
-        $notes = $noteKeys = $options = $billTargets = [];
+        $notes = $noteKeys = $options = $billTargets = $activeSupplierCredits = [];
         $totalSettled = BigDecimal::zero()->toScale(2);
         $billTotals = [];
         $statementLines = [];
@@ -91,6 +91,13 @@ final class GeneralLedgerReport
                     ];
                 }
 
+                if ($entry->sourceType === SupplierCredit::REFUND) {
+                    if ($entry->kind === 'posting') {
+                        $activeSupplierCredits[$entry->entryId][$line['side']] = $billKey;
+                    } else {
+                        unset($activeSupplierCredits[$entry->reversesEntryId]);
+                    }
+                }
                 if ($entry->sourceType === 'supplier_bill') {
                     $delta = $line['side'] === 'credit' ? $amount : $amount->negated();
                     $billTotals[$billKey]['billed'] = $billTotals[$billKey]['billed']->plus($delta)->toScale(2);
@@ -143,6 +150,7 @@ final class GeneralLedgerReport
                     'debit_bdt' => $line['side'] === 'debit' ? $line['amount_bdt'] : '0.00',
                     'credit_bdt' => $line['side'] === 'credit' ? $line['amount_bdt'] : '0.00',
                     'running_payable_bdt' => (string) $runningPayable,
+                    ...($entry->sourceType === SupplierCredit::REFUND ? ['reversal_reason' => $entry->reversalReason] : []),
                 ];
             }
         }
@@ -184,6 +192,7 @@ final class GeneralLedgerReport
             'total_debited_bdt' => (string) $totalDebited,
             'total_refunded_bdt' => (string) $totalRefunded,
             'supplier_credit_options' => $options,
+            'active_supplier_credits' => $activeSupplierCredits,
             'supplier_credit_targets' => $billTargets,
             'total_settled_bdt' => (string) $totalSettled,
             'closing_payable_bdt' => (string) $runningPayable,

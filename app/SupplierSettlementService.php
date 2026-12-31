@@ -525,6 +525,7 @@ final class SupplierSettlementService
         string $reason,
         ?string $refundKey = null,
         ?string $applicationKey = null,
+        bool $supplierCredit = false,
     ): array {
         $this->requireUuid($reversalEntryKey);
         $normalizedDate = SupplierPaymentDocument::validateCalendarDate($reversalDate);
@@ -538,7 +539,7 @@ final class SupplierSettlementService
             $request,
             'accounting.journals.reverse',
             'Journal reversal was not confirmed. Check the original entry before retrying.',
-            function (int $actor) use ($journalEntryId, $reversalEntryKey, $normalizedDate, $trimmedReason, $refundKey, $applicationKey): array {
+            function (int $actor) use ($journalEntryId, $reversalEntryKey, $normalizedDate, $trimmedReason, $refundKey, $applicationKey, $supplierCredit): array {
                 $this->assertPostingDateOpen($normalizedDate);
                 $originalRow = $this->connection->table('journal_entries')->useWritePdo()
                     ->where('id', $journalEntryId)->lockForUpdate()->first();
@@ -549,13 +550,20 @@ final class SupplierSettlementService
                     throw new DomainException('Reversal date cannot precede the original posting date.');
                 }
 
-                if (in_array($originalRow->source_type, [SupplierCredit::REFUND, SupplierCredit::APPLICATION, SupplierDebitNote::SOURCE, CustomerCreditNote::SOURCE, SalesDeliveryCogs::RETURN_SOURCE, SalesDeliveryCogs::SOURCE], true)) {
+                if (in_array($originalRow->source_type, [SupplierCredit::APPLICATION, SupplierDebitNote::SOURCE, CustomerCreditNote::SOURCE, SalesDeliveryCogs::RETURN_SOURCE, SalesDeliveryCogs::SOURCE], true)) {
                     throw new DomainException('Return and cost journals require a linked correction.');
                 }
                 $creditLines = null;
                 $linkedKey = $applicationKey ?? $refundKey;
                 $isApplication = $originalRow->source_type === CustomerCreditApplication::SOURCE;
-                if ($linkedKey !== null || $isApplication || $originalRow->source_type === CustomerCreditRefund::SOURCE) {
+                if ($supplierCredit || $originalRow->source_type === SupplierCredit::REFUND) {
+                    if (! $supplierCredit || $refundKey === null || $applicationKey !== null
+                        || $originalRow->source_type !== SupplierCredit::REFUND || $originalRow->entry_key !== $refundKey) {
+                        throw new DomainException('Use the matching supplier refund correction.');
+                    }
+                    $creditLines = $this->loadEntryLines($journalEntryId);
+                    $this->lockSupplierCreditScope($originalRow, $creditLines, $actor);
+                } elseif ($linkedKey !== null || $isApplication || $originalRow->source_type === CustomerCreditRefund::SOURCE) {
                     if ($linkedKey === null || ($applicationKey !== null && $refundKey !== null)
                         || $originalRow->source_type !== ($applicationKey !== null ? CustomerCreditApplication::SOURCE : CustomerCreditRefund::SOURCE)
                         || $originalRow->entry_key !== $linkedKey || $normalizedDate > now('Asia/Dhaka')->format('Y-m-d')) {
@@ -626,9 +634,10 @@ final class SupplierSettlementService
 
                 $existingReversal = $this->connection->table('journal_entries')->useWritePdo()
                     ->where('reverses_entry_id', $journalEntryId)->lockForUpdate()
-                    ->first(['id', 'entry_key', 'posting_date', 'reversal_reason', 'balanced_total_bdt']);
+                    ->first(['id', 'entry_key', 'posting_date', 'reversal_reason', 'balanced_total_bdt', 'posted_by']);
                 if ($existingReversal !== null) {
-                    if ($existingReversal->entry_key !== $reversalEntryKey
+                    if (($supplierCredit && ((int) $existingReversal->posted_by !== $actor || $existingReversal->balanced_total_bdt !== $originalRow->balanced_total_bdt))
+                        || $existingReversal->entry_key !== $reversalEntryKey
                         || $existingReversal->posting_date !== $normalizedDate
                         || $existingReversal->reversal_reason !== $trimmedReason) {
                         throw new DomainException('Journal entry has already been reversed.');
@@ -653,6 +662,9 @@ final class SupplierSettlementService
                     throw new DomainException('Reverse active Customer Receipts before reversing the posted Sales Invoice.');
                 }
 
+                if ($supplierCredit && $normalizedDate !== now('Asia/Dhaka')->format('Y-m-d')) {
+                    throw new DomainException('Reverse supplier credit on the current business date.');
+                }
                 if ($isApplication) {
                     $this->assertApplicationCanBeRestored($creditLines[1]['invoice_key'], $creditLines[1]['amount_bdt']);
                 }
@@ -1244,6 +1256,43 @@ final class SupplierSettlementService
             ->where('id', $supplierId)->sharedLock()->first(['is_active']);
         if ($warehouse === null || $warehouse->is_active !== true || $supplier === null || $supplier->is_active !== true) {
             throw new DomainException('Warehouse or supplier is inactive or unavailable.');
+        }
+    }
+
+    /** @param list<array<string,mixed>> $lines */
+    private function lockSupplierCreditScope(object $entry, array $lines, int $actor): void
+    {
+        $note = explode(':', $entry->source_id, 2)[0];
+        $this->requireUuid($note, $entry->entry_key);
+        if ($entry->source_id !== $note.':'.$entry->entry_key || count($lines) !== 2
+            || $lines[0]['side'] !== 'debit' || $lines[1]['side'] !== 'credit'
+            || $lines[1]['supplier_id'] === null || $lines[1]['bill_key'] === null
+            || $lines[0]['customer_id'] !== null || $lines[0]['supplier_id'] !== null
+            || $lines[0]['account_id'] === $lines[1]['account_id']) {
+            throw new DomainException('Invalid supplier refund journal.');
+        }
+        $original = PostedJournalEntry::posting((int) $entry->id, $entry->entry_key, $entry->source_type,
+            $entry->source_id, $entry->posting_date, $this->identity($entry->posted_by), $lines);
+        if ($original->balancedTotalBdt !== $entry->balanced_total_bdt || ! hash_equals($original->fingerprint(), $entry->request_hash)) {
+            throw new DomainException('Supplier credit journal requires reconciliation.');
+        }
+
+        $ap = $lines[1];
+        $bill = $this->lockActivePostedBill($actor, $ap['bill_key']);
+        if ($bill['supplier_id'] !== $ap['supplier_id'] || $bill['payable_account_id'] !== $ap['account_id']) {
+            throw new DomainException('Supplier bill scope mismatch.');
+        }
+        $this->requireSettlementAccounts([$lines[0]['account_id'] => [config('business.coa.cash_in_hand'), config('business.coa.cash_at_bank')]]);
+        $allocation = $this->connection->table('journal_entries as note')->useWritePdo()
+            ->join('journal_entry_lines as ap', 'ap.journal_entry_id', '=', 'note.id')
+            ->where('note.kind', 'posting')->where('note.entry_key', $note)->where('note.source_type', SupplierDebitNote::SOURCE)
+            ->where('note.posting_date', '<=', $entry->posting_date)
+            ->where('ap.supplier_id', $ap['supplier_id'])->where('ap.bill_key', $ap['bill_key'])
+            ->where('ap.account_id', $ap['account_id'])->where('ap.side', 'debit')->where('ap.amount_bdt', '>=', $ap['amount_bdt'])
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('journal_entries as undo')->whereColumn('undo.reverses_entry_id', 'note.id'))
+            ->sharedLock()->first(['note.id']);
+        if (! $allocation) {
+            throw new DomainException('Active supplier debit note required.');
         }
     }
 
