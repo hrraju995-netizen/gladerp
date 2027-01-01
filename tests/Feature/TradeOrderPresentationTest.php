@@ -263,6 +263,11 @@ class TradeOrderPresentationTest extends TestCase
         $this->assertStringContainsString('data-preview-settlement hidden', $receiptHtml);
         $this->assertStringContainsString('After replacement (estimate)', $receiptHtml);
         $this->assertStringContainsString('data-preview-amounts', $receiptHtml);
+        $this->assertStringContainsString('type="button" data-reset-charges', $receiptHtml);
+        foreach (['discount_bdt', 'vat_tax_bdt', 'freight_bdt', 'other_charges_bdt', 'ait_sign', 'ait_bdt'] as $field) {
+            $this->assertStringContainsString('data-charge="'.$field.'"', $receiptHtml);
+            $this->assertStringNotContainsString('name="'.$field.'"', $receiptHtml);
+        }
         $this->assertStringContainsString('Resubmit the corrected draft for independent approval', $receiptHtml);
         $this->assertStringContainsString(route('purchase.receipts.reverse', [$orderKey, '__receipt__'], false), $receiptHtml);
         $this->assertStringContainsString('name="reversal_key"', $receiptHtml);

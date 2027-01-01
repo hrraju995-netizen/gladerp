@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { replacementPreview, receiptReplacementOptions, isIndependentFulfilmentReviewer, matchesFulfilmentEditAcknowledgement as matches } from '../resources/js/trade-fulfilment-acknowledgement.js';
+import { editedPayable, replacementPreview, receiptReplacementOptions, isIndependentFulfilmentReviewer, matchesFulfilmentEditAcknowledgement as matches } from '../resources/js/trade-fulfilment-acknowledgement.js';
 
 // Pure synthetic response checks. No browser, server, environment file, PDO or database.
 const lineKey = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -74,6 +74,43 @@ test('payable comparison displays fixed charges, signed AIT, and only verified e
     result.original.charges = null;
     option.projected_payable_bdt = '122.00';
     assert.throws(compare);
+});
+
+test('editing charges changes only the projected payable and compares against the saved settlement', () => {
+    const charges = Object.freeze({ discount_bdt: '10.00', vat_tax_bdt: '5.00', freight_bdt: '4.00',
+        other_charges_bdt: '1.00', ait_sign: 'deduct', ait_bdt: '2.00', payable_bdt: '98.00' });
+    const before = { goods_total_bdt: '100.00', charges };
+    const after = { goods_total_bdt: '120.00' };
+    const fields = { discount_bdt: '20', vat_tax_bdt: '7.5', freight_bdt: '1.01',
+        other_charges_bdt: '0.19', ait_sign: 'deduct', ait_bdt: '3.20' };
+    const calculate = (changes) => editedPayable(before, after, { ...fields, ...changes });
+    assert.deepEqual(calculate().amounts, [
+        ['Goods subtotal', '100.00', '120.00'], ['Discount', '−10.00', '−20.00'], ['VAT / Tax', '+5.00', '+7.50'],
+        ['Advance income tax (AIT)', '−2.00', '−3.20'], ['Freight', '+4.00', '+1.01'],
+        ['Other charges', '+1.00', '+0.19'], ['Final payable', '98.00', '105.50'],
+    ]);
+    assert.match(calculate().note, /\+7\.50/);
+    assert.equal(calculate({ ait_sign: 'add' }).amounts.at(-1)[2], '111.90');
+    assert.equal(calculate({ ait_sign: 'none', ait_bdt: '0' }).amounts.at(-1)[2], '108.70');
+    assert.match(calculate({ discount_bdt: '30' }).note, /-2\.50/);
+    assert.match(calculate({ discount_bdt: '27.50' }).note, / 0\.00/);
+    const pending = editedPayable({ ...before, charges: null }, after, fields);
+    assert.deepEqual(pending.amounts.at(-1), ['Final payable', '—', '105.50']);
+    assert.match(pending.note, /not yet determined/);
+    assert.equal(editedPayable(before, { goods_total_bdt: '9007199254740993.01' }, fields).amounts.at(-1)[2], '9007199254740978.51');
+});
+
+test('invalid charge edits clear the estimate without losing the current payable', () => {
+    const before = { goods_total_bdt: '100.00', charges: { payable_bdt: '100.00' } };
+    const fields = { discount_bdt: '0', vat_tax_bdt: '0', freight_bdt: '0', other_charges_bdt: '0', ait_sign: 'none', ait_bdt: '0' };
+    for (const edit of [{ discount_bdt: '100' }, { vat_tax_bdt: '-1' }, { freight_bdt: '3.001' },
+        { other_charges_bdt: '' }, { vat_tax_bdt: '1e2' }, { ait_sign: 'add' }, { ait_bdt: '1' },
+        { ait_sign: 'deduct', ait_bdt: '100' }, { ait_sign: 'invalid' }, { freight_bdt: '9'.repeat(34) }]) {
+        const view = editedPayable(before, before, { ...fields, ...edit });
+        assert.deepEqual(view.amounts.at(-1), ['Final payable', '100.00', '—']);
+        assert.doesNotMatch(view.note, /Payable change/);
+    }
+    assert.equal(editedPayable(before, before, { ...fields, discount_bdt: '99.99' }).amounts.at(-1)[2], '0.01');
 });
 
 const original = (kind = 'purchase') => ({

@@ -1,7 +1,7 @@
 // Protected-route UI source. Initialization never sends a request or writes a draft.
 import { renderQuantityDocumentReview } from './quantity-document-review.js';
 import { reviewFulfilmentOrderLines } from './fulfilment-order-reference.js';
-import { replacementPreview, receiptReplacementOptions, isIndependentFulfilmentReviewer, matchesFulfilmentEditAcknowledgement } from './trade-fulfilment-acknowledgement.js';
+import { editedPayable, replacementPreview, receiptReplacementOptions, isIndependentFulfilmentReviewer, matchesFulfilmentEditAcknowledgement } from './trade-fulfilment-acknowledgement.js';
 
 document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
     const find = (selector) => root.querySelector(selector);
@@ -83,36 +83,73 @@ document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
     const refreshReplacements = picker?.querySelector('[data-refresh-replacements]');
     const reverseButton = reverseForm?.querySelector('button[type="submit"]');
     const preview = picker?.querySelector('[data-replacement-preview]');
-    let lookup = 0, loadedChoices = null;
+    const editor = preview?.querySelector('[data-charge-editor]');
+    const chargeFields = Object.fromEntries(Array.from(editor?.querySelectorAll('[data-charge]') ?? [],
+        (input) => [input.dataset.charge, input]));
+    let lookup = 0, loadedChoices = null, selectedOption = null;
+    const renderRows = (section, rows) => {
+        const body = preview.querySelector(`[data-preview-${section}]`);
+        body.replaceChildren();
+        for (const values of rows) {
+            const row = body.insertRow();
+            for (const value of values) row.insertCell().textContent = value;
+        }
+    };
+    const renderPayable = ({ amounts, note }) => {
+        renderRows('amounts', amounts);
+        preview.querySelector('[data-preview-settlement]').hidden = !amounts.length;
+        preview.querySelector('[data-preview-note]').textContent = note;
+    };
+    const setCharges = (charges) => {
+        for (const [field, input] of Object.entries(chargeFields)) {
+            input.value = charges?.[field] ?? (field === 'ait_sign' ? 'none' : '');
+        }
+        chargeFields.ait_bdt.disabled = chargeFields.ait_sign.value === 'none';
+        if (chargeFields.ait_bdt.disabled) chargeFields.ait_bdt.value = '0.00';
+    };
+    editor?.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && event.target.tagName === 'INPUT') event.preventDefault();
+    });
+    editor?.addEventListener('input', (event) => {
+        if (!selectedOption || selectedOption.allocation_key !== replacement.value || preview.hidden) return;
+        if (event.target === chargeFields.ait_sign) {
+            const amount = chargeFields.ait_bdt;
+            if (amount.disabled) amount.value = '';
+            amount.disabled = chargeFields.ait_sign.value === 'none';
+            if (amount.disabled) amount.value = '0.00';
+        }
+        const fields = Object.fromEntries(Object.entries(chargeFields).map(([field, input]) => [field, input.value]));
+        renderPayable(editedPayable(loadedChoices.original, selectedOption, fields));
+    });
     const clearPreview = () => {
         preview.hidden = true;
+        selectedOption = null;
+        setCharges(null);
         preview.querySelector('[data-preview-items]').replaceChildren();
         preview.querySelector('[data-preview-amounts]').replaceChildren();
         preview.querySelector('[data-preview-settlement]').hidden = true;
         for (const field of ['bill', 'receipts', 'totals', 'note']) preview.querySelector(`[data-preview-${field}]`).textContent = '';
     };
-    replacement?.addEventListener('change', () => {
+    const showReplacement = () => {
         clearPreview();
         if (!loadedChoices) return;
         try {
             const comparison = replacementPreview(loadedChoices, reverseForm.dataset.receipt, replacement.value);
             if (!comparison) return;
-            for (const [section, rows] of [['items', comparison.rows], ['amounts', comparison.amounts]]) {
-                const body = preview.querySelector(`[data-preview-${section}]`);
-                for (const values of rows) {
-                    const row = body.insertRow();
-                    for (const value of values) row.insertCell().textContent = value;
-                }
-            }
-            preview.querySelector('[data-preview-settlement]').hidden = !comparison.amounts.length;
-            for (const field of ['bill', 'receipts', 'totals', 'note']) preview.querySelector(`[data-preview-${field}]`).textContent = comparison[field];
+            selectedOption = loadedChoices.options.find((option) => option.allocation_key === replacement.value);
+            setCharges(loadedChoices.original.charges);
+            renderRows('items', comparison.rows);
+            renderPayable(comparison);
+            for (const field of ['bill', 'receipts', 'totals']) preview.querySelector(`[data-preview-${field}]`).textContent = comparison[field];
             preview.hidden = false;
         } catch {
             loadedChoices = null;
             replacement.disabled = reverseButton.disabled = true;
             picker.querySelector('[data-replacement-status]').textContent = 'Comparison unavailable. Refresh receipts before continuing.';
         }
-    });
+    };
+    replacement?.addEventListener('change', showReplacement);
+    editor?.querySelector('[data-reset-charges]').addEventListener('click', showReplacement);
     const loadReplacements = async () => {
         const receipt = reverseForm.dataset.receipt;
         if (!picker || !correction.open || correction.hidden || !validKey(receipt)) return;

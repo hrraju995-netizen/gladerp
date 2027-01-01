@@ -115,6 +115,26 @@
                                             </div>
                                             <p data-preview-receipts></p>
                                             <p><strong data-preview-totals></strong></p>
+                                            <fieldset data-charge-editor>
+                                                <legend>Adjust replacement charges (BDT)</legend>
+                                                <p>Enter amounts, including 0 for any charge that does not apply. Edits are for this estimate only. Confirm actual charges after approval.</p>
+                                                <div class="toolbar">
+                                                    @foreach(['discount_bdt' => 'Discount', 'vat_tax_bdt' => 'VAT / Tax', 'freight_bdt' => 'Freight', 'other_charges_bdt' => 'Other charges'] as $field => $label)
+                                                        <label>{{ $label }}
+                                                            <input data-charge="{{ $field }}" inputmode="decimal" autocomplete="off" placeholder="0.00">
+                                                        </label>
+                                                    @endforeach
+                                                    <label>Advance income tax (AIT)
+                                                        <select data-charge="ait_sign" autocomplete="off">
+                                                            <option value="none">None</option>
+                                                            <option value="add">Add</option>
+                                                            <option value="deduct">Deduct</option>
+                                                        </select>
+                                                    </label>
+                                                    <label>AIT amount <input data-charge="ait_bdt" inputmode="decimal" autocomplete="off" placeholder="0.00" disabled></label>
+                                                </div>
+                                                <button type="button" data-reset-charges>Reset charges</button>
+                                            </fieldset>
                                             <div data-preview-settlement hidden class="catalog-table-scroll" role="region" aria-label="Supplier Bill payable comparison" tabindex="0">
                                                 <table>
                                                     <caption>Supplier Bill payable including charges (BDT)</caption>
