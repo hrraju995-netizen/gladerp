@@ -47,7 +47,10 @@ final class SupplierSettlementService
             function (int $actor) use ($billKey, $entryKey, $normalizedDate): array {
                 $this->assertPostingDateOpen($normalizedDate);
                 $draft = $this->connection->table('supplier_bill_drafts')->useWritePdo()
-                    ->where('bill_key', $billKey)->lockForUpdate()->first(['supplier_id', 'warehouse_id', 'state', 'submitted_hash']);
+                    ->where('bill_key', $billKey)->lockForUpdate()->first(['supplier_id', 'warehouse_id', 'state', 'submitted_hash', 'correction_charges']);
+                if (isset($draft->correction_charges)) {
+                    throw new DomainException('Use corrected bill posting to review the approved charges.');
+                }
                 if ($draft === null || $draft->state !== 'approved' || ! is_string($draft->submitted_hash ?? null)) {
                     throw new DomainException('An approved Supplier Bill is required before posting.');
                 }

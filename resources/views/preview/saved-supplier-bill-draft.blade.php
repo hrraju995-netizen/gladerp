@@ -70,6 +70,11 @@
     </div>
     @isset($correction)
         <h3>Corrected bill charges (BDT)</h3>
+        @if($header->state === 'approved' && empty($receiptCorrections) && Route::has('commercial.settlements.bills.corrected'))
+            @can('purchase.bills.post_itemized')
+                <a href="{{ route('commercial.settlements.bills.corrected', ['bill' => $header->bill_key], false) }}">Review AP and General Ledger posting</a>
+            @endcan
+        @endif
         <dl>
             <dt>Discount</dt><dd>{{ $correction->discountBdt }}</dd>
             <dt>VAT / Tax</dt><dd>{{ $correction->vatTaxBdt }}</dd>

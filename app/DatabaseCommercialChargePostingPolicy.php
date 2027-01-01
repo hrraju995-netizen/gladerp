@@ -61,7 +61,7 @@ final class DatabaseCommercialChargePostingPolicy implements CommercialChargePos
         ];
 
         if ($breakdown->discountBdt !== '0.00') {
-            $discountId = $this->tryResolveByCode($connection, $this->coaCodes['purchase_discount']);
+            $discountId = $this->tryResolveByCode($connection, $this->coaCodes['purchase_discount'], LedgerAccountClass::Income);
             if ($discountId !== null) {
                 $accounts['discount_account_id'] = $discountId;
             }
@@ -165,11 +165,12 @@ final class DatabaseCommercialChargePostingPolicy implements CommercialChargePos
         return $id;
     }
 
-    private function tryResolveByCode(Connection $connection, string $code): ?int
+    private function tryResolveByCode(Connection $connection, string $code, ?LedgerAccountClass $expectedClass = null): ?int
     {
         $row = $connection->table('ledger_accounts')->useWritePdo()
             ->where('code', $code)
             ->where('kind', 'ledger')
+            ->when($expectedClass !== null, fn ($query) => $query->where('classification', $expectedClass->value))
             ->first(['id']);
         if ($row === null) {
             return null;

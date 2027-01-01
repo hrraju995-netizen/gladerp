@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\CommercialChargeBreakdown;
 use Tests\TestCase;
 
 /** Blade/route declarations only; no browser, authentication or database execution. */
@@ -16,6 +17,8 @@ class CommercialSettlementPresentationTest extends TestCase
             'advances.store',
             'bills.charges',
             'bills.post-itemized',
+            'bills.corrected',
+            'bills.post-corrected',
             'invoices.charges',
             'invoices.post-itemized',
             'delivery-rules.store',
@@ -37,6 +40,8 @@ class CommercialSettlementPresentationTest extends TestCase
             'advances.store' => ['POST'],
             'bills.charges' => ['POST'],
             'bills.post-itemized' => ['POST'],
+            'bills.corrected' => ['GET', 'HEAD'],
+            'bills.post-corrected' => ['POST'],
             'invoices.charges' => ['POST'],
             'invoices.post-itemized' => ['POST'],
             'delivery-rules.store' => ['POST'],
@@ -52,10 +57,31 @@ class CommercialSettlementPresentationTest extends TestCase
         }
     }
 
+    public function test_corrected_bill_review_displays_charges_and_suppresses_duplicate_posting(): void
+    {
+        $this->withoutVite();
+        require base_path('routes/commercial-settlements.php');
+        app('router')->getRoutes()->refreshNameLookups();
+        $data = ['state' => 'posting review', 'billKey' => '11111111-1111-4111-8111-111111111111',
+            'bill' => ['supplier_id' => 44, 'warehouse_id' => 1, 'invoice' => (object) ['invoice_number' => 'INV-1', 'invoice_date' => '2026-12-01'],
+                'header' => (object) ['submitted_hash' => str_repeat('a', 64)],
+                'correction' => CommercialChargeBreakdown::evaluate('supplier_bill', '1000', '50', '150', 'deduct', '50', '100', '20', '1170', 'net_settlement', 'expense_or_income')]];
+        $review = view('preview.supplier-bill-review-result', [...$data, 'posting' => null])->render();
+        foreach (['1170.00', 'VAT / Tax', 'AIT · deduct', 'Freight', 'Other charges', 'name="review_hash"', 'name="entry_key"', 'name="separate_discount_ledger"', 'name="_token"'] as $needle) {
+            $this->assertStringContainsString($needle, $review);
+        }
+        $this->assertStringNotContainsString('name="payable_bdt"', $review);
+        $posted = view('preview.supplier-bill-review-result', [...$data, 'posting' => (object) ['journal_entry_id' => 701, 'posting_date' => '2026-12-15', 'reversal_id' => null]])->render();
+        $this->assertStringContainsString('Journal #701', $posted);
+        $this->assertStringNotContainsString('name="entry_key"', $posted);
+    }
+
     public function test_commercial_workspace_gates_each_mutation_control_cleanly(): void
     {
         $this->withoutVite();
 
+        require base_path('routes/commercial-settlements.php');
+        app('router')->getRoutes()->refreshNameLookups();
         $allDenied = view('preview.commercial-settlements', [
             'actorId' => '9',
             'permissions' => [
@@ -91,7 +117,7 @@ class CommercialSettlementPresentationTest extends TestCase
             'data-advance-save',
             'data-advance-voucher',
             'data-bill-charges-submit disabled',
-            'data-bill-itemized-post disabled',
+            'data-bill-itemized-post',
             'data-invoice-charges-submit disabled',
             'data-invoice-itemized-post disabled',
             'data-delivery-rule-save disabled',

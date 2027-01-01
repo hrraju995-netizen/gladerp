@@ -8,6 +8,7 @@ use App\CommercialSettlementService;
 use Closure;
 use DomainException;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Gate;
@@ -78,6 +79,45 @@ final class CommercialSettlementController
                 ),
             ],
         );
+    }
+
+    public function reviewCorrectedBill(Request $request): Response
+    {
+        Gate::authorize('purchase.bills.post_itemized');
+        $billKey = $this->uuid($request->string('bill')->trim()->toString(), 'bill');
+        try {
+            $review = app(CommercialSettlementService::class)->reviewCorrectedBill($request, $billKey);
+        } catch (DomainException) {
+            abort(409, 'Check bill approval, receipt status, charges and warehouse access.');
+        } catch (RuntimeException) {
+            abort(503, 'Corrected bill review unavailable.');
+        }
+
+        return response()->view('preview.supplier-bill-review-result', [
+            ...$review, 'state' => 'posting review', 'billKey' => $billKey,
+        ], 200, self::HEADERS);
+    }
+
+    public function postCorrectedBill(Request $request, string $bill): RedirectResponse
+    {
+        Gate::authorize('purchase.bills.post_itemized');
+        $billKey = $this->uuid($bill, 'bill');
+        $data = Validator::make(['payload' => $request->except('_token')], [
+            'payload' => ['required', 'array:entry_key,posting_date,separate_discount_ledger,review_hash'],
+            'payload.entry_key' => ['required', 'uuid:4'],
+            'payload.posting_date' => ['required', 'date_format:Y-m-d'],
+            'payload.separate_discount_ledger' => ['sometimes', 'boolean'],
+            'payload.review_hash' => ['required', 'string', 'regex:/\A[a-f0-9]{64}\z/'],
+        ])->validate()['payload'];
+        $redirect = redirect()->route('commercial.settlements.bills.corrected', ['bill' => $billKey]);
+        try {
+            app(CommercialSettlementService::class)->postItemizedSupplierBill($request, $billKey, strtolower($data['entry_key']),
+                $data['posting_date'], (bool) ($data['separate_discount_ledger'] ?? false), $data['review_hash']);
+        } catch (DomainException|RuntimeException $error) {
+            return $redirect->withInput($data)->withErrors(['posting' => $error->getMessage()]);
+        }
+
+        return $redirect;
     }
 
     public function postItemizedSupplierBill(Request $request, string $bill): JsonResponse

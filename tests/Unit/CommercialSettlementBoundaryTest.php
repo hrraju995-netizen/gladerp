@@ -7,8 +7,10 @@ namespace Tests\Unit;
 use App\CommercialChargeBreakdown;
 use App\CommercialChargePostingAuthorization;
 use App\CommercialSettlementService;
+use App\GeneralLedgerReport;
 use App\Http\CommercialSettlementController;
 use App\Models\User;
+use App\PostedJournalEntry;
 use App\VerifiedMfaSession;
 use DomainException;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -39,6 +41,70 @@ class CommercialSettlementBoundaryTest extends TestCase
     private const ORDER_KEY = '33333333-3333-4333-8333-333333333333';
 
     private const DELIVERY_KEY = '44444444-4444-4444-8444-444444444444';
+
+    public function test_corrected_supplier_bill_posts_reapproved_charges_and_only_one_supplier_credit(): void
+    {
+        $scenario = (object) [];
+        foreach (['review', 'stale', 'self', 'draft', 'closed', 'tampered', 'cancelled', 'fail', 'post', 'retry', 'conflict', 'reversed'] as $mode) {
+            $scenario->mode = $mode;
+            $writes = $lines = [];
+            $connection = $this->billPostingConnection($writes, $lines, $scenario);
+            $gate = $this->createMock(Gate::class);
+            $gate->method('forUser')->willReturnSelf();
+            $gate->expects($this->exactly(2))->method('authorize')->with('purchase.bills.post_itemized')->willReturn(Response::allow());
+            $policy = $this->createMock(CommercialChargePostingAuthorization::class);
+            $policy->method('resolveItemizedSupplierBillAccounts')->willReturn(['debit_account_id' => 1210, 'payable_account_id' => 2100,
+                'discount_account_id' => 4210, 'vat_tax_account_id' => 1410, 'freight_account_id' => 5205,
+                'other_charges_account_id' => 5210, 'ait_account_id' => 2210]);
+            $service = new CommercialSettlementService($connection, $gate, $policy);
+            if ($mode === 'review') {
+                $review = $service->reviewCorrectedBill($this->request(), self::BILL_KEY);
+                $this->assertSame('1170.00', $review['bill']['correction']->netSettlementBdt);
+                $this->assertSame([], $writes);
+
+                continue;
+            }
+            try {
+                $posted = $service->postItemizedSupplierBill($this->request(), self::BILL_KEY, self::ENTRY_KEY,
+                    '2026-12-15', $mode !== 'conflict', $mode === 'stale' ? str_repeat('f', 64) : $scenario->hash);
+                $this->assertContains($mode, ['post', 'retry']);
+                $this->assertSame('1170.00', $posted['payable_bdt']);
+                $this->assertSame($mode === 'retry', $posted['replayed']);
+                if ($mode === 'retry') {
+                    $this->assertSame([], $writes);
+
+                    continue;
+                }
+                $rows = array_chunk($lines, 9);
+                $this->assertSame([1210, 1410, 5205, 5210, 4210, 2210, 2100], array_column($rows, 0));
+                $this->assertSame(['1000.00', '150.00', '100.00', '20.00', '50.00', '50.00', '1170.00'], array_column($rows, 1));
+                $this->assertSame(['debit', 'debit', 'debit', 'debit', 'credit', 'credit', 'credit'], array_column($rows, 7));
+                $this->assertSame([self::BILL_KEY], array_values(array_filter(array_column($rows, 2))));
+                $this->assertSame([44], array_values(array_filter(array_column($rows, 8))));
+                $this->assertSame('1170.00', $scenario->existing->payable_bdt);
+                $accounts = [];
+                foreach ([1210 => 'assets', 1410 => 'assets', 5205 => 'expenses', 5210 => 'expenses',
+                    4210 => 'income', 2210 => 'liabilities', 2100 => 'liabilities'] as $code => $class) {
+                    $accounts[$code] = ['code' => (string) $code, 'name' => 'Account '.$code, 'classification' => $class];
+                }
+                $journal = PostedJournalEntry::posting(701, self::ENTRY_KEY, 'supplier_bill', self::BILL_KEY,
+                    '2026-12-15', 9, array_map(static fn (array $values): array => array_combine([
+                        'account_id', 'amount_bdt', 'bill_key', 'customer_id', 'invoice_key', 'journal_entry_id', 'line_number', 'side', 'supplier_id',
+                    ], $values), $rows));
+                $this->assertSame('1170.00', GeneralLedgerReport::supplierStatement(44, $accounts, [$journal])['closing_payable_bdt']);
+                $this->assertSame('1170.00', GeneralLedgerReport::supplierPayableAging('2026-12-15', $accounts, [$journal])['total_outstanding_bdt']);
+                $trial = GeneralLedgerReport::trialBalance($accounts, [$journal]);
+                $this->assertSame('1270.00', $trial['movement_debit_bdt']);
+                $this->assertSame('1270.00', $trial['movement_credit_bdt']);
+            } catch (DomainException|RuntimeException $error) {
+                $this->assertNotContains($mode, ['post', 'retry'], $error->getMessage());
+                $this->assertCount($mode === 'fail' ? 2 : 0, $writes, $mode);
+                if ($mode === 'fail') {
+                    unset($scenario->existing);
+                }
+            }
+        }
+    }
 
     public function test_post_itemized_bill_requires_policy_and_posts_balanced_itemized_journal(): void
     {
@@ -264,13 +330,13 @@ class CommercialSettlementBoundaryTest extends TestCase
      * @param  list<string>  $writes
      * @param  list<mixed>  $lineBindings
      */
-    private function billPostingConnection(array &$writes, array &$lineBindings): Connection
+    private function billPostingConnection(array &$writes, array &$lineBindings, ?object $scenario = null): Connection
     {
         $connection = $this->createMock(Connection::class);
         $connection->expects($this->never())->method('getPdo');
         $connection->expects($this->never())->method('getReadPdo');
         $connection->method('getDriverName')->willReturn('pgsql');
-        $connection->method('transactionLevel')->willReturn(0);
+        $connection->method('transactionLevel')->willReturn(0, 1);
         $connection->expects($this->once())->method('transaction')->with($this->isCallable(), 1)
             ->willReturnCallback(static fn (callable $operation): mixed => $operation());
         $connection->expects($this->once())->method('selectOne')->with('SHOW transaction_isolation', [], false)
@@ -280,7 +346,53 @@ class CommercialSettlementBoundaryTest extends TestCase
         );
 
         $billHash = str_repeat('a', 64);
-        $selectCallback = function (string $sql) use ($billHash): array {
+        if ($scenario) {
+            $charges = CommercialChargeBreakdown::evaluate('supplier_bill', '1000', '50', '150', 'deduct', '50',
+                '100', '20', '1220', 'gross_document', 'expense_or_income');
+            $invoice = (object) ['invoice_number' => 'INV-1', 'invoice_date' => '2026-12-01'];
+            $row = (object) ['allocation_key' => self::ENTRY_KEY, 'receipt_key' => self::DELIVERY_KEY, 'order_key' => self::ORDER_KEY, 'unrounded_amount_bdt' => '1000'];
+            $item = (object) ['allocation_key' => self::ENTRY_KEY, 'receipt_key' => self::DELIVERY_KEY, 'order_line_key' => self::ORDER_KEY,
+                'product_id' => 7, 'quantity' => '2', 'unit_price_bdt' => '500.00'];
+            $billHash = hash('sha256', json_encode([self::BILL_KEY, 1, 44, $invoice, [$row], [$item], '1000.00', $charges->snapshot()], JSON_THROW_ON_ERROR));
+            $scenario->hash = $billHash;
+            $scenario->bill = compact('charges', 'invoice', 'row', 'item');
+        }
+        $selectCallback = function (string $sql) use ($billHash, $scenario): array {
+            if ($scenario) {
+                $charges = $scenario->bill['charges'];
+                if (str_contains($sql, 'from "supplier_bill_drafts"')) {
+                    return [(object) ['supplier_id' => 44, 'warehouse_id' => 1, 'actor_id' => 5, 'submitted_by' => 5,
+                        'approved_by' => $scenario->mode === 'self' ? 5 : 6, 'state' => $scenario->mode === 'draft' ? 'draft' : 'approved',
+                        'submitted_hash' => $billHash, 'correction_charges' => json_encode($charges->snapshot())]];
+                }
+                if (str_contains($sql, 'from "supplier_bill_payables"')) {
+                    return [(object) [...$charges->supplierPayableFields(), 'approved_bill_hash' => $billHash, 'determined_by' => 6,
+                        'vat_tax_bdt' => $scenario->mode === 'tampered' ? '149.00' : '150.00']];
+                }
+                if (str_contains($sql, 'from "supplier_bill_allocations" as "a"')) {
+                    return [(object) [...(array) $scenario->bill['row'], 'reversed_on' => $scenario->mode === 'cancelled' ? '2026-12-02' : null]];
+                }
+                if (str_contains($sql, 'from "supplier_bill_draft_receipts"')) {
+                    return [(object) ['aggregate' => 1]];
+                }
+                if (str_contains($sql, 'from "supplier_bill_allocation_lines"')) {
+                    return [$scenario->bill['item']];
+                }
+                if (str_contains($sql, 'from "supplier_invoice_references"')) {
+                    return [$scenario->bill['invoice']];
+                }
+                if (str_contains($sql, 'from "fiscal_period_locks"')) {
+                    $this->assertStringNotContainsString('"status"', $sql);
+
+                    return [(object) ['exists' => $scenario->mode === 'closed']];
+                }
+                if (str_contains($sql, 'from "supplier_bill_postings"') && isset($scenario->existing)) {
+                    return [$scenario->existing];
+                }
+                if (str_contains($sql, 'from "journal_entries"')) {
+                    return [(object) ['exists' => $scenario->mode === 'reversed']];
+                }
+            }
             if (str_contains($sql, 'from "users"')) {
                 return [(object) $this->account()];
             }
@@ -327,8 +439,13 @@ class CommercialSettlementBoundaryTest extends TestCase
         $connection->method('selectFromWriteConnection')->willReturnCallback(
             static fn (string $sql, array $bindings = []): array => $selectCallback($sql),
         );
-        $connection->method('insert')->willReturnCallback(static function (string $sql, array $bindings = []) use (&$writes, &$lineBindings): bool {
+        $connection->method('insert')->willReturnCallback(static function (string $sql, array $bindings = []) use (&$writes, &$lineBindings, $scenario): bool {
             $writes[] = $sql;
+            if ($scenario && str_contains($sql, 'insert into "supplier_bill_postings"')) {
+                $scenario->existing = (object) ['journal_entry_id' => $bindings[3], 'payable_bdt' => $bindings[6], 'posting_hash' => $bindings[8]];
+
+                return $scenario->mode !== 'fail';
+            }
             if (str_contains($sql, 'insert into "journal_entry_lines"')) {
                 $lineBindings = $bindings;
             }

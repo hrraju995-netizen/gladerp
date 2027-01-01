@@ -480,6 +480,11 @@ final class TradeFulfilmentDraftService
 
     private function compatibleBillAllocations(TradeOrderDocument $order, int $actor, bool $history = false): Builder
     {
+        return $this->scopedBillAllocations($order->partyId, $order->warehouseId, $actor, $history);
+    }
+
+    private function scopedBillAllocations(int $supplierId, int $warehouseId, int $actor, bool $history): Builder
+    {
         return $this->connection->table('supplier_bill_allocations as a')->useWritePdo()
             ->join('goods_receipt_postings as p', 'p.receipt_key', '=', 'a.receipt_key')
             ->unless($history, fn ($query) => $query->whereNotExists(fn ($q) => $q->selectRaw('1')->from('goods_receipt_reversals as undo')->whereColumn('undo.receipt_key', 'p.receipt_key')))
@@ -491,7 +496,7 @@ final class TradeFulfilmentDraftService
             ->whereColumn('receipt.order_content_hash', 'o.approved_content_hash')
             ->whereColumn('a.receipt_version', 'p.receipt_version')->where('a.actor_id', $actor)
             ->where('o.kind', 'purchase')->where('o.state', 'approved')
-            ->where('o.supplier_id', $order->partyId)->where('o.warehouse_id', $order->warehouseId);
+            ->where('o.supplier_id', $supplierId)->where('o.warehouse_id', $warehouseId);
     }
 
     private function replacementAllocations(TradeOrderDocument $order, int $actor, string $receipt, string $bill): Builder
@@ -693,14 +698,33 @@ final class TradeFulfilmentDraftService
 
     private function billSnapshot(TradeOrderDocument $order, int $actor, string $billKey): array
     {
+        return $this->scopedBillSnapshot($order->partyId, $order->warehouseId, $actor, $billKey, $order);
+    }
+
+    /** Called inside the authorized posting transaction with the bill header locked. */
+    public function verifiedCorrectedBill(string $billKey, int $supplierId, int $warehouseId, int $owner): array
+    {
+        $saved = $this->scopedBillSnapshot($supplierId, $warehouseId, $owner, $billKey, null);
+        if (! isset($saved['correction'], $saved['payable']) || $saved['header']->state !== 'approved'
+            || $saved['receiptCorrections'] !== [] || $this->identity($saved['header']->submitted_by) !== $owner
+            || $this->identity($saved['header']->approved_by) === $owner
+            || $this->identity($saved['payable']->determined_by) !== $this->identity($saved['header']->approved_by)) {
+            throw new DomainException('An independently reapproved bill with active receipts is required.');
+        }
+
+        return [...$saved, 'supplier_id' => $supplierId, 'warehouse_id' => $warehouseId];
+    }
+
+    private function scopedBillSnapshot(int $supplierId, int $warehouseId, int $actor, string $billKey, ?TradeOrderDocument $order): array
+    {
         $header = $this->connection->table('supplier_bill_drafts')->useWritePdo()
-            ->where('bill_key', $billKey)->where('actor_id', $actor)->where('supplier_id', $order->partyId)
-            ->where('warehouse_id', $order->warehouseId)->first(['bill_key', 'recorded_at', 'state', 'actor_id',
+            ->where('bill_key', $billKey)->where('actor_id', $actor)->where('supplier_id', $supplierId)
+            ->where('warehouse_id', $warehouseId)->first(['bill_key', 'recorded_at', 'state', 'actor_id',
                 'submitted_by', 'submitted_at', 'submitted_hash', 'approved_by', 'approved_at', 'correction_charges']);
         if ($header === null) {
             return [];
         }
-        $rows = $this->compatibleBillAllocations($order, $actor, ($header->state ?? null) === 'approved')
+        $rows = $this->scopedBillAllocations($supplierId, $warehouseId, $actor, ($header->state ?? null) === 'approved')
             ->join('supplier_bill_draft_receipts as link', 'link.allocation_key', '=', 'a.allocation_key')
             ->leftJoin('goods_receipt_reversals as correction', 'correction.receipt_key', '=', 'a.receipt_key')
             ->where('link.bill_key', $billKey)->whereColumn('link.receipt_key', 'a.receipt_key')
@@ -714,7 +738,7 @@ final class TradeFulfilmentDraftService
             }
             unset($row->reversed_on);
         }
-        if (! $rows->containsStrict('order_key', $order->orderKey)) {
+        if ($rows->isEmpty() || ($order && ! $rows->containsStrict('order_key', $order->orderKey))) {
             return [];
         }
         $expected = $this->connection->table('supplier_bill_draft_receipts')->useWritePdo()->where('bill_key', $billKey)->count();
@@ -735,7 +759,7 @@ final class TradeFulfilmentDraftService
         }
 
         $invoice = $this->connection->table('supplier_invoice_references')->useWritePdo()
-            ->where('bill_key', $billKey)->where('supplier_id', $order->partyId)->first(['invoice_number', 'invoice_date']);
+            ->where('bill_key', $billKey)->where('supplier_id', $supplierId)->first(['invoice_number', 'invoice_date']);
         $amounts = $this->formatBillAmounts($rows);
         $correction = null;
         if (isset($header->correction_charges)) {
@@ -747,8 +771,8 @@ final class TradeFulfilmentDraftService
         $payable = null;
         if (($header->state ?? null) === 'approved') {
             $payable = $this->connection->table('supplier_bill_payables')->useWritePdo()
-                ->where('bill_key', $billKey)->where('supplier_id', $order->partyId)
-                ->where('warehouse_id', $order->warehouseId)->first([
+                ->where('bill_key', $billKey)->where('supplier_id', $supplierId)
+                ->where('warehouse_id', $warehouseId)->first([
                     'goods_subtotal_bdt', 'printed_total_bdt', 'payable_bdt', 'determined_by', 'determined_at',
                     'approved_bill_hash', 'no_discount_confirmed', 'no_vat_tax_confirmed', 'no_ait_confirmed',
                     'no_freight_confirmed', 'no_other_charges_confirmed',
@@ -763,8 +787,8 @@ final class TradeFulfilmentDraftService
                 }
                 $expectedHash = $this->approvedBillHash(
                     $billKey,
-                    $order->warehouseId,
-                    $order->partyId,
+                    $warehouseId,
+                    $supplierId,
                     $invoice,
                     $rows->all(),
                     $items->all(),

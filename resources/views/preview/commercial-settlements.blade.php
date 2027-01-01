@@ -40,7 +40,13 @@
         <button type="button" data-bill-charges-submit disabled>Finalize itemized bill payable</button>
     @endif
     @if($permissions['postBillItemized'] ?? false)
-        <button type="button" data-bill-itemized-post disabled>Post itemized supplier bill</button>
+        <form method="get" action="{{ route('commercial.settlements.bills.corrected', [], false) }}">
+            <fieldset>
+                <legend>Reapproved Supplier Bill</legend>
+                <label>Corrected bill key <input name="bill" required maxlength="36"></label>
+                <button type="submit" data-bill-itemized-post>Review for AP and General Ledger posting</button>
+            </fieldset>
+        </form>
     @endif
     @if($permissions['determineInvoiceCharges'] ?? false)
         <button type="button" data-invoice-charges-submit disabled>Finalize itemized invoice receivable</button>
