@@ -16,6 +16,20 @@ class CommercialChargeAndDeliveryEligibilityTest extends TestCase
 
     private const DEL_KEY = '22222222-2222-4222-8222-222222222222';
 
+    public function test_projected_settlement_preserves_fixed_charges_and_rejects_invalid_revised_bills(): void
+    {
+        $bill = CommercialChargeBreakdown::evaluate('supplier_bill', '100.00', '10.00', '5.00',
+            'deduct', '12.00', '2.00', '1.00', '98.00', 'gross_document', 'capitalize_inventory');
+        $this->assertSame('86.00', $bill->netSettlementBdt);
+        $this->assertSame('66.50', $bill->projectedSettlement('80.50'));
+        $this->assertNull($bill->projectedSettlement('10.00'));
+        $this->assertNull($bill->projectedSettlement('14.00'));
+        $this->assertSame('0.01', $bill->projectedSettlement('14.01'));
+        $this->assertNull($bill->projectedSettlement('14.001'));
+        $zero = CommercialChargeBreakdown::evaluate('supplier_bill', '25', '0', '0', 'none', '0', '0', '0', '25');
+        $this->assertSame('9007199254740993.01', $zero->projectedSettlement('9007199254740993.01'));
+    }
+
     public function test_subtotal_rounding_comparison_exposes_header_vs_line_variance(): void
     {
         $comparison = CommercialChargeBreakdown::compareSubtotalRounding([

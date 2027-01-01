@@ -25,14 +25,16 @@ test('preview compares only the selected allocation, keeps exact prices and clea
     const other = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
     const item = { name: 'Paper', code: 'P1', quantity: '0.5', unit: 'pack', unit_price_bdt: '0.01', amount_bdt: '0.005' };
     const result = { receipt_key: lineKey, eligible: true,
-        original: { bill_key: other, amount_bdt: '0.005', goods_total_bdt: '9007199254740993.01', items: [item] },
+        original: { bill_key: other, charges: null, amount_bdt: '0.005', goods_total_bdt: '9007199254740993.01', items: [item] },
         options: [
             { allocation_key: other, receipt_key: secondKey, amount_bdt: '5.00', goods_total_bdt: '9007199254740998.00',
-                change_bdt: '4.99', items: [{ ...item, name: 'Ink', quantity: '1', unit_price_bdt: '5.00', amount_bdt: '5' }] },
+                change_bdt: '4.99', projected_payable_bdt: null, items: [{ ...item, name: 'Ink', quantity: '1', unit_price_bdt: '5.00', amount_bdt: '5' }] },
             { allocation_key: allocation, receipt_key: secondKey, amount_bdt: '0.001', goods_total_bdt: '9007199254740993.00',
-                change_bdt: '-0.01', items: [{ ...item, quantity: '0.1', amount_bdt: '0.001' }] },
+                change_bdt: '-0.01', projected_payable_bdt: null, items: [{ ...item, quantity: '0.1', amount_bdt: '0.001' }] },
         ] };
     const comparison = replacementPreview(result, lineKey, allocation);
+    assert.deepEqual(comparison.amounts, []);
+    assert.match(comparison.note, /not yet determined/);
     assert.deepEqual(comparison.rows[0], ['Current', 'Paper (P1)', '0.5 pack', '0.01', '0.005']);
     assert.deepEqual(comparison.rows[1], ['Replacement', 'Paper (P1)', '0.1 pack', '0.01', '0.001']);
     assert.match(comparison.totals, /9007199254740993\.01 → After 9007199254740993\.00 · Change -0\.01/);
@@ -42,6 +44,36 @@ test('preview compares only the selected allocation, keeps exact prices and clea
     assert.throws(() => replacementPreview(result, lineKey, lineKey));
     result.original.items = [];
     assert.throws(() => replacementPreview(result, lineKey, allocation));
+});
+
+test('payable comparison displays fixed charges, signed AIT, and only verified estimates', () => {
+    const allocation = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const items = [{ name: 'Ink', code: 'P2', unit: 'pack', quantity: '2', unit_price_bdt: '50.00', amount_bdt: '100.00' }];
+    const charges = { discount_bdt: '10.00', vat_tax_bdt: '5.00', ait_sign: 'deduct', ait_bdt: '2.00',
+        freight_bdt: '4.00', other_charges_bdt: '1.00', payable_bdt: '98.00' };
+    const option = { allocation_key: allocation, receipt_key: secondKey, amount_bdt: '120.00', goods_total_bdt: '120.00',
+        projected_payable_bdt: '118.00', change_bdt: '20.00', items: [{ ...items[0], unit_price_bdt: '60.00', amount_bdt: '120.00' }] };
+    const result = { receipt_key: lineKey, eligible: true, original: { bill_key: lineKey, charges, items,
+        amount_bdt: '100.00', goods_total_bdt: '100.00' }, options: [option] };
+    const compare = () => replacementPreview(result, lineKey, allocation);
+    assert.deepEqual(compare().amounts, [
+        ['Goods subtotal', '100.00', '120.00'], ['Discount', '−10.00', '−10.00'], ['VAT / Tax', '+5.00', '+5.00'],
+        ['Advance income tax (AIT)', '−2.00', '−2.00'], ['Freight', '+4.00', '+4.00'],
+        ['Other charges', '+1.00', '+1.00'], ['Final payable', '98.00', '118.00'],
+    ]);
+    assert.match(compare().note, /\+20\.00/);
+    charges.ait_sign = 'add';
+    charges.payable_bdt = '102.00';
+    option.projected_payable_bdt = '122.00';
+    assert.equal(compare().amounts[3][1], '+2.00');
+    option.projected_payable_bdt = null;
+    assert.deepEqual(compare().amounts.at(-1), ['Final payable', '102.00', 'Needs review']);
+    assert.match(compare().note, /cannot use/);
+    charges.ait_sign = 'none';
+    assert.throws(compare);
+    result.original.charges = null;
+    option.projected_payable_bdt = '122.00';
+    assert.throws(compare);
 });
 
 const original = (kind = 'purchase') => ({

@@ -21,6 +21,35 @@ export function receiptReplacementOptions(result, receipt) {
     });
 }
 
+function payableComparison(before, after, change) {
+    const charges = before.charges;
+    const projected = after.projected_payable_bdt;
+    if (charges === null && projected === null) {
+        return { amounts: [], note: 'Payable not yet determined. Both payable amounts are unavailable until charges are confirmed.' };
+    }
+    const money = (value) => typeof value === 'string' && /^\d+\.\d{2}$/.test(value);
+    if (!charges || ![charges.discount_bdt, charges.vat_tax_bdt, charges.ait_bdt, charges.freight_bdt,
+        charges.other_charges_bdt, charges.payable_bdt].every(money) || !['none', 'add', 'deduct'].includes(charges.ait_sign)
+        || (charges.ait_sign === 'none') !== (charges.ait_bdt === '0.00') || charges.payable_bdt === '0.00'
+        || (projected !== null && (!money(projected) || projected === '0.00'))) throw new Error('Invalid payable preview');
+    const signed = (amount, subtract = false) => amount === '0.00' ? amount : (subtract ? '−' : '+') + amount;
+    const fixed = (label, value) => [label, value, value];
+    return {
+        amounts: [
+            ['Goods subtotal', before.goods_total_bdt, after.goods_total_bdt],
+            fixed('Discount', signed(charges.discount_bdt, true)),
+            fixed('VAT / Tax', signed(charges.vat_tax_bdt)),
+            fixed('Advance income tax (AIT)', signed(charges.ait_bdt, charges.ait_sign === 'deduct')),
+            fixed('Freight', signed(charges.freight_bdt)),
+            fixed('Other charges', signed(charges.other_charges_bdt)),
+            ['Final payable', charges.payable_bdt, projected ?? 'Needs review'],
+        ],
+        note: projected === null
+            ? 'The revised bill cannot use the current charges. Review them after approval.'
+            : `Payable change (BDT) ${change}. The estimate keeps all charge amounts fixed. Reconfirm them after approval.`,
+    };
+}
+
 export function replacementPreview(result, receipt, allocation) {
     if (!allocation) return null;
     if (!key(receipt) || result?.receipt_key !== receipt || result.eligible !== true || !key(allocation)) {
@@ -45,6 +74,7 @@ export function replacementPreview(result, receipt, allocation) {
     const change = after.change_bdt.startsWith('-') || after.change_bdt === '0.00' ? after.change_bdt : '+' + after.change_bdt;
     return {
         rows,
+        ...payableComparison(before, after, change),
         bill: `Bill ${before.bill_key} · Current receipt ${receipt} · Replacement ${after.receipt_key}`,
         receipts: `Allocated amount (BDT) · Current ${before.amount_bdt} → Replacement ${after.amount_bdt}`,
         totals: `Bill goods total (BDT) · Before ${before.goods_total_bdt} → After ${after.goods_total_bdt} · Change ${change}`,

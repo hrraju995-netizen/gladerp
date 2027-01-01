@@ -515,7 +515,7 @@ final class TradeFulfilmentDraftService
                     ->leftJoin('supplier_bill_postings as posted', 'posted.bill_key', '=', 'd.bill_key')
                     ->leftJoin('goods_receipt_reversals as undo', 'undo.receipt_key', '=', 'p.receipt_key')
                     ->where('p.order_key', $order->orderKey)->where('link.receipt_key', $receipt)->whereNull('undo.receipt_key')
-                    ->limit(2)->get(['d.bill_key', 'd.state', 'd.actor_id', 'd.submitted_by', 'd.supplier_id', 'd.warehouse_id', 'posted.bill_key as posted_bill']);
+                    ->limit(2)->get(['d.bill_key', 'd.state', 'd.submitted_hash', 'd.actor_id', 'd.submitted_by', 'd.supplier_id', 'd.warehouse_id', 'posted.bill_key as posted_bill']);
                 $link = $links->first();
                 if ($links->count() !== 1 || $link->posted_bill !== null || $link->state !== 'approved'
                     || (int) $link->actor_id !== $actor || (int) $link->submitted_by !== $actor
@@ -541,17 +541,50 @@ final class TradeFulfilmentDraftService
                 }
                 $retained = BigDecimal::of($before['unrounded_subtotal_bdt'])->minus($original->amount_bdt);
                 $items = $this->replacementItems([$original, ...$options]);
+                $charges = $this->replacementCharges($link, $before['goods_subtotal_bdt']);
                 $result['original'] = ['bill_key' => $link->bill_key, 'items' => $items[$original->allocation_key],
+                    'charges' => $charges === null ? null : [
+                        'discount_bdt' => $charges->discountBdt, 'vat_tax_bdt' => $charges->vatTaxBdt,
+                        'ait_sign' => $charges->aitSign, 'ait_bdt' => $charges->aitBdt,
+                        'freight_bdt' => $charges->freightBdt, 'other_charges_bdt' => $charges->otherChargesBdt,
+                        'payable_bdt' => $charges->netSettlementBdt,
+                    ],
                     'amount_bdt' => $original->amount_bdt, 'goods_total_bdt' => $before['goods_subtotal_bdt']];
                 foreach ($options as $option) {
                     $option->items = $items[$option->allocation_key];
                     $after = SupplierBillPayable::subtotalFromUnroundedAmounts([(string) $retained->plus($option->amount_bdt)]);
                     $option->goods_total_bdt = $after['goods_subtotal_bdt'];
+                    $option->projected_payable_bdt = $charges?->projectedSettlement($option->goods_total_bdt);
                     $option->change_bdt = (string) BigDecimal::of($option->goods_total_bdt)->minus($before['goods_subtotal_bdt']);
                 }
 
                 return $result;
             }, 'Receipt replacements are unavailable.');
+    }
+
+    private function replacementCharges(object $link, string $goodsTotal): ?CommercialChargeBreakdown
+    {
+        $payable = $this->connection->table('supplier_bill_payables')->useWritePdo()
+            ->where('bill_key', $link->bill_key)->first([
+                'supplier_id', 'warehouse_id', 'approved_bill_hash', 'goods_subtotal_bdt', 'payable_bdt',
+                'discount_bdt', 'vat_tax_bdt', 'ait_sign', 'ait_bdt', 'freight_bdt', 'freight_treatment',
+                'other_charges_bdt', 'printed_total_bdt', 'printed_total_basis',
+            ]);
+        if ($payable === null) {
+            return null;
+        }
+        if ((int) $payable->supplier_id !== (int) $link->supplier_id || (int) $payable->warehouse_id !== (int) $link->warehouse_id
+            || ! hash_equals($link->submitted_hash, $payable->approved_bill_hash) || $payable->goods_subtotal_bdt !== $goodsTotal) {
+            throw new DomainException('Stored payable does not match the approved bill.');
+        }
+        $charges = CommercialChargeBreakdown::evaluate('supplier_bill', $goodsTotal, $payable->discount_bdt,
+            $payable->vat_tax_bdt, $payable->ait_sign, $payable->ait_bdt, $payable->freight_bdt,
+            $payable->other_charges_bdt, $payable->printed_total_bdt, $payable->printed_total_basis, $payable->freight_treatment);
+        if ($charges->netSettlementBdt !== $payable->payable_bdt) {
+            throw new DomainException('Stored payable and verified charges disagree.');
+        }
+
+        return $charges;
     }
 
     /**

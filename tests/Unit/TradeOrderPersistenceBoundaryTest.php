@@ -88,6 +88,32 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
         $service->receiptReplacements($request, self::ORDER, self::LINE);
     }
 
+    public function test_replacement_payable_uses_verified_charges_and_keeps_missing_payables_unknown(): void
+    {
+        foreach (['only' => [null, null], 'deduct' => ['100.01', '120.00'], 'add' => ['104.01', '124.00']] as $mode => $expected) {
+            [$service, $request, $trace] = $this->fulfilmentFixture(TradeOrderKind::Purchase, 'choices_'.$mode);
+            $result = $service->receiptReplacements($request, self::ORDER, self::LINE);
+            $charges = $result['original']['charges'];
+            $this->assertSame($expected, [$charges['payable_bdt'] ?? null, $result['options'][0]->projected_payable_bdt]);
+            if ($charges !== null) {
+                $this->assertSame($mode, $charges['ait_sign']);
+                $this->assertSame('5.00', $charges['vat_tax_bdt']);
+                $this->assertArrayNotHasKey('approved_bill_hash', $charges);
+            }
+            $this->assertSame([], $trace->writes);
+        }
+        foreach (['stale', 'wrong_total', 'wrong_goods'] as $mode) {
+            [$service, $request, $trace] = $this->fulfilmentFixture(TradeOrderKind::Purchase, 'choices_'.$mode);
+            try {
+                $service->receiptReplacements($request, self::ORDER, self::LINE);
+                $this->fail('Expected an inconsistent payable to be rejected.');
+            } catch (RuntimeException $error) {
+                $this->assertSame('Receipt replacements are unavailable.', $error->getMessage());
+                $this->assertSame([], $trace->writes);
+            }
+        }
+    }
+
     public function test_bill_selection_prices_only_reviewed_allocations_and_withholds_partial_subtotals(): void
     {
         foreach (['browse', 'review', 'two_halves', 'half_paisa', 'below_half', 'unpriced', 'unavailable'] as $case) {
@@ -1634,12 +1660,28 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
                 $this->assertStringContainsString('"receipt"."version" = "p"."receipt_version"', $sql);
             }
             if (str_starts_with($mode, 'choices_')) {
+                if (str_contains($sql, 'from "supplier_bill_payables"')) {
+                    $this->assertSame([self::BILL], $bindings);
+                    if (! in_array($mode, ['choices_add', 'choices_deduct', 'choices_stale', 'choices_wrong_total', 'choices_wrong_goods'], true)) {
+                        return [];
+                    }
+                    $add = $mode === 'choices_add';
+
+                    return [(object) ['supplier_id' => 5, 'warehouse_id' => 2,
+                        'approved_bill_hash' => str_repeat($mode === 'choices_stale' ? 'b' : 'a', 64),
+                        'goods_subtotal_bdt' => $mode === 'choices_wrong_goods' ? '99.00' : '100.01',
+                        'discount_bdt' => '10.00', 'vat_tax_bdt' => '5.00', 'ait_sign' => $add ? 'add' : 'deduct',
+                        'ait_bdt' => '2.00', 'freight_bdt' => '4.00', 'freight_treatment' => 'expense_or_income',
+                        'other_charges_bdt' => '3.00', 'printed_total_basis' => 'gross_document',
+                        'printed_total_bdt' => $add ? '104.01' : '102.01',
+                        'payable_bdt' => $add ? '104.01' : ($mode === 'choices_wrong_total' ? '102.01' : '100.01')]];
+                }
                 if (str_contains($sql, 'from "supplier_bill_draft_receipts" as "link"')) {
                     $this->assertSame([self::ORDER, self::LINE], $bindings);
                     $this->assertStringContainsString('"undo"."receipt_key" is null', $sql);
                     $link = (object) ['bill_key' => self::BILL, 'state' => $mode === 'choices_draft' ? 'draft' : 'approved',
                         'actor_id' => $mode === 'choices_other' ? 8 : 9, 'submitted_by' => 9, 'supplier_id' => 5,
-                        'warehouse_id' => 2, 'posted_bill' => $mode === 'choices_posted' ? self::BILL : null];
+                        'warehouse_id' => 2, 'submitted_hash' => str_repeat('a', 64), 'posted_bill' => $mode === 'choices_posted' ? self::BILL : null];
 
                     return match ($mode) {
                         'choices_multiple' => [$link, $link],

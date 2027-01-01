@@ -115,7 +115,15 @@
                                             </div>
                                             <p data-preview-receipts></p>
                                             <p><strong data-preview-totals></strong></p>
-                                            <p>Goods totals include the other receipts on this bill. Discounts, taxes and charges will be recalculated after approval. This preview does not change stock or post a bill.</p>
+                                            <div data-preview-settlement hidden class="catalog-table-scroll" role="region" aria-label="Supplier Bill payable comparison" tabindex="0">
+                                                <table>
+                                                    <caption>Supplier Bill payable including charges (BDT)</caption>
+                                                    <thead><tr><th scope="col">Component</th><th scope="col">Current</th><th scope="col">After replacement (estimate)</th></tr></thead>
+                                                    <tbody data-preview-amounts></tbody>
+                                                </table>
+                                            </div>
+                                            <p data-preview-note></p>
+                                            <p>Totals include the other receipts on this bill. This preview does not change stock or post a bill.</p>
                                         </section>
                                     </div>
                                 @endif

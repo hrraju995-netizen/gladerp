@@ -87,7 +87,9 @@ document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
     const clearPreview = () => {
         preview.hidden = true;
         preview.querySelector('[data-preview-items]').replaceChildren();
-        for (const field of ['bill', 'receipts', 'totals']) preview.querySelector(`[data-preview-${field}]`).textContent = '';
+        preview.querySelector('[data-preview-amounts]').replaceChildren();
+        preview.querySelector('[data-preview-settlement]').hidden = true;
+        for (const field of ['bill', 'receipts', 'totals', 'note']) preview.querySelector(`[data-preview-${field}]`).textContent = '';
     };
     replacement?.addEventListener('change', () => {
         clearPreview();
@@ -95,12 +97,15 @@ document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
         try {
             const comparison = replacementPreview(loadedChoices, reverseForm.dataset.receipt, replacement.value);
             if (!comparison) return;
-            const body = preview.querySelector('[data-preview-items]');
-            for (const values of comparison.rows) {
-                const row = body.insertRow();
-                for (const value of values) row.insertCell().textContent = value;
+            for (const [section, rows] of [['items', comparison.rows], ['amounts', comparison.amounts]]) {
+                const body = preview.querySelector(`[data-preview-${section}]`);
+                for (const values of rows) {
+                    const row = body.insertRow();
+                    for (const value of values) row.insertCell().textContent = value;
+                }
             }
-            for (const field of ['bill', 'receipts', 'totals']) preview.querySelector(`[data-preview-${field}]`).textContent = comparison[field];
+            preview.querySelector('[data-preview-settlement]').hidden = !comparison.amounts.length;
+            for (const field of ['bill', 'receipts', 'totals', 'note']) preview.querySelector(`[data-preview-${field}]`).textContent = comparison[field];
             preview.hidden = false;
         } catch {
             loadedChoices = null;

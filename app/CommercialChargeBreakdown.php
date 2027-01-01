@@ -32,6 +32,26 @@ final readonly class CommercialChargeBreakdown
         public string $printedTotalBasis,
     ) {}
 
+    /** Project the settlement with the same fixed charges, without verifying a new printed invoice. */
+    public function projectedSettlement(string $revisedGoodsBdt): ?string
+    {
+        try {
+            $goods = BigDecimal::of(self::normalizeNonNegativeMoney($revisedGoodsBdt, 'goods_subtotal_bdt', true));
+            if ($goods->compareTo($this->discountBdt) <= 0) {
+                return null;
+            }
+            $change = $goods->minus($this->goodsSubtotalBdt);
+            $net = BigDecimal::of($this->netSettlementBdt)->plus($change);
+            if ($this->printedTotalBasis === 'gross_document') {
+                self::normalizeNonNegativeMoney((string) BigDecimal::of($this->grossDocumentBdt)->plus($change), 'gross_document_bdt', true);
+            }
+
+            return self::normalizeNonNegativeMoney((string) $net, 'net_settlement_bdt', true);
+        } catch (DomainException) {
+            return null;
+        }
+    }
+
     /**
      * Q08 comparison helper: evaluates header-level Half-Up subtotal rounding against
      * line-by-line Half-Up rounding without hiding rounding variance.
