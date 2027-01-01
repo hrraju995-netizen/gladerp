@@ -38,6 +38,20 @@ final class TradeFulfilmentDraftController
         ));
     }
 
+    public function receiptReplacements(Request $request, string $kind, string $order, string $receipt): JsonResponse
+    {
+        Gate::authorize('purchase.fulfilments.post');
+        Gate::authorize('accounting.journals.reverse');
+        Gate::authorize('purchase.fulfilments.allocate_bill');
+        Gate::authorize('purchase.fulfilments.submit_bill');
+        Gate::authorize('purchase.fulfilments.return_bill');
+        $this->keys($order, $receipt);
+
+        return $this->respond(fn (TradeFulfilmentDraftService $service): JsonResponse => new JsonResponse(
+            $service->receiptReplacements($request, $order, $receipt), 200, ['Cache-Control' => 'no-store'],
+        ));
+    }
+
     public function reverseReceipt(Request $request, string $order, string $receipt): JsonResponse|RedirectResponse
     {
         Gate::authorize('purchase.fulfilments.post');

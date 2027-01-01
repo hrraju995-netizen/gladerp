@@ -1,10 +1,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isIndependentFulfilmentReviewer, matchesFulfilmentEditAcknowledgement as matches } from '../resources/js/trade-fulfilment-acknowledgement.js';
+import { receiptReplacementOptions, isIndependentFulfilmentReviewer, matchesFulfilmentEditAcknowledgement as matches } from '../resources/js/trade-fulfilment-acknowledgement.js';
 
 // Pure synthetic response checks. No browser, server, environment file, PDO or database.
 const lineKey = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const secondKey = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+test('receipt choices submit the allocation behind each receipt and reject stale or invalid results', () => {
+    const option = { receipt_key: secondKey, allocation_key: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        received_at: '2026-12-29 12:05:00+06', amount_bdt: '109.250000' };
+    const result = { receipt_key: lineKey, eligible: true, required: true, options: [option] };
+    const [choice] = receiptReplacementOptions(result, lineKey);
+    assert.equal(choice.value, option.allocation_key);
+    assert.ok(choice.label.includes(secondKey) && choice.label.includes('BDT 109.25'));
+    assert.deepEqual(receiptReplacementOptions({ ...result, options: [] }, lineKey), []);
+    assert.throws(() => receiptReplacementOptions(result, secondKey));
+    for (const options of [[option, option], [{ ...option, receipt_key: lineKey }], [{ ...option, amount_bdt: null }],
+        [{ ...option, allocation_key: 'invalid' }]]) {
+        assert.throws(() => receiptReplacementOptions({ ...result, options }, lineKey));
+    }
+});
+
 const original = (kind = 'purchase') => ({
     draft_key: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', order_key: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
     order_kind: kind, warehouse_id: '9007199254740993', creator_id: '7', last_editor_id: '7',

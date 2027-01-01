@@ -494,6 +494,45 @@ final class TradeFulfilmentDraftService
             ->where('o.supplier_id', $order->partyId)->where('o.warehouse_id', $order->warehouseId);
     }
 
+    private function replacementAllocations(TradeOrderDocument $order, int $actor, string $receipt, string $bill): Builder
+    {
+        return $this->compatibleBillAllocations($order, $actor)
+            ->where('o.order_key', $order->orderKey)->where('a.receipt_key', '<>', $receipt)
+            ->where($this->allocationAmountQuery(), '>', 0)
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('supplier_bill_draft_receipts as used')
+                ->where(fn ($match) => $match->whereColumn('used.allocation_key', 'a.allocation_key')
+                    ->orWhere(fn ($same) => $same->where('used.bill_key', $bill)->whereColumn('used.receipt_key', 'a.receipt_key'))));
+    }
+
+    /** @return array{receipt_key:string,eligible:bool,required:bool,options:list<object>} */
+    public function receiptReplacements(Request $request, string $orderKey, string $receipt): array
+    {
+        return $this->withLockedOrder($request, TradeOrderKind::Purchase, $orderKey, 'allocate_bill',
+            function (TradeOrderDocument $order, int $actor) use ($receipt): array {
+                $links = $this->connection->table('supplier_bill_draft_receipts as link')->useWritePdo()
+                    ->join('goods_receipt_postings as p', 'p.receipt_key', '=', 'link.receipt_key')
+                    ->join('supplier_bill_drafts as d', 'd.bill_key', '=', 'link.bill_key')
+                    ->leftJoin('supplier_bill_postings as posted', 'posted.bill_key', '=', 'd.bill_key')
+                    ->leftJoin('goods_receipt_reversals as undo', 'undo.receipt_key', '=', 'p.receipt_key')
+                    ->where('p.order_key', $order->orderKey)->where('link.receipt_key', $receipt)->whereNull('undo.receipt_key')
+                    ->limit(2)->get(['d.bill_key', 'd.state', 'd.actor_id', 'd.submitted_by', 'd.supplier_id', 'd.warehouse_id', 'posted.bill_key as posted_bill']);
+                $link = $links->first();
+                if ($links->count() !== 1 || $link->posted_bill !== null || $link->state !== 'approved'
+                    || (int) $link->actor_id !== $actor || (int) $link->submitted_by !== $actor
+                    || (int) $link->supplier_id !== $order->partyId || (int) $link->warehouse_id !== $order->warehouseId) {
+                    return ['receipt_key' => $receipt, 'eligible' => false, 'required' => false, 'options' => []];
+                }
+                $other = $this->connection->table('supplier_bill_draft_receipts')->useWritePdo()
+                    ->where('bill_key', $link->bill_key)->where('receipt_key', '<>', $receipt)->first(['receipt_key']);
+                $options = $this->replacementAllocations($order, $actor, $receipt, $link->bill_key)
+                    ->select('a.allocation_key', 'a.receipt_key', 'p.recorded_at as received_at')
+                    ->selectSub($this->allocationAmountQuery(), 'amount_bdt')
+                    ->orderByDesc('p.recorded_at')->orderBy('a.allocation_key')->get();
+
+                return ['receipt_key' => $receipt, 'eligible' => true, 'required' => $other === null, 'options' => $options->all()];
+            }, 'Receipt replacements are unavailable.');
+    }
+
     private function allocationAmountQuery(): Builder
     {
         return $this->connection->table('supplier_bill_allocation_lines as item')
@@ -1118,8 +1157,7 @@ final class TradeFulfilmentDraftService
                 $gate = $this->gate->forUser($request->user('web'));
                 $gate->authorize('accounting.journals.reverse');
 
-                $candidates = $replacement === null ? null : $this->compatibleBillAllocations($order, $actor)
-                    ->where('o.order_key', $order->orderKey)->where($this->allocationAmountQuery(), '>', 0);
+                $candidates = fn (string $bill): Builder => $this->replacementAllocations($order, $actor, $draft->request->requestKey, $bill);
 
                 return (new GoodsReceiptReversal($this->connection, $this->postingAuthorization, $this->finance, $gate, $candidates))
                     ->post($order, $draft, $actor, $key, trim($reason), $replacement);

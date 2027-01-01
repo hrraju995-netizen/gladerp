@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App;
 
+use Closure;
 use DomainException;
 use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Database\Connection;
-use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -16,7 +16,7 @@ final class GoodsReceiptReversal
 {
     public const STOCK = 'goods_receipt_reversal';
 
-    public function __construct(private Connection $connection, private StockPostingAuthorization $stock, private FinancialPostingAuthorization $finance, private Gate $gate, private ?Builder $candidates = null) {}
+    public function __construct(private Connection $connection, private StockPostingAuthorization $stock, private FinancialPostingAuthorization $finance, private Gate $gate, private Closure $candidates) {}
 
     /** @return array{journal_ids:array<string,int>,detached_bill_keys:list<string>,review_orders:array<string,string>,replayed:bool} */
     public function post(TradeOrderDocument $order, TradeFulfilmentDraft $draft, int $actor, string $key, string $reason, ?string $replacement = null): array
@@ -195,10 +195,7 @@ final class GoodsReceiptReversal
             if ($approved) {
                 $this->gate->authorize('purchase.fulfilments.return_bill');
                 if ($replacement !== null) {
-                    $source = $this->candidates?->where('a.allocation_key', $replacement)->where('a.receipt_key', '<>', $receipt)
-                        ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('supplier_bill_draft_receipts as used')
-                            ->where(fn ($match) => $match->whereColumn('used.allocation_key', 'a.allocation_key')
-                                ->orWhere(fn ($same) => $same->where('used.bill_key', $link->bill_key)->whereColumn('used.receipt_key', 'a.receipt_key'))))
+                    $source = ($this->candidates)($link->bill_key)->where('a.allocation_key', $replacement)
                         ->lock('for update of a')->first(['a.receipt_key', 'a.allocation_key']);
                     if (! $source) {
                         throw new DomainException('Replacement allocation is unavailable.');

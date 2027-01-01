@@ -4,6 +4,23 @@ const version = (value) => Number.isInteger(value) && value >= 1 && value <= 214
 const identity = (value) => typeof value === 'string' && /^[1-9][0-9]{0,18}$/.test(value)
     && (value.length < 19 || value <= '9223372036854775807');
 
+export function receiptReplacementOptions(result, receipt) {
+    if (!key(receipt) || result?.receipt_key !== receipt || typeof result.eligible !== 'boolean'
+        || typeof result.required !== 'boolean' || !Array.isArray(result.options)
+        || (!result.eligible && (result.required || result.options.length))) throw new Error('Invalid replacement list');
+    const seen = new Set();
+    return result.options.map(({ allocation_key, receipt_key, received_at, amount_bdt }) => {
+        if (!key(allocation_key) || seen.has(allocation_key) || !key(receipt_key) || receipt_key === receipt
+            || typeof received_at !== 'string' || !/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(received_at)
+            || typeof amount_bdt !== 'string' || !/^\d+(\.\d+)?$/.test(amount_bdt) || !/[1-9]/.test(amount_bdt)) {
+            throw new Error('Invalid receipt allocation');
+        }
+        seen.add(allocation_key);
+        const amount = amount_bdt.includes('.') ? amount_bdt.replace(/0+$/, '').replace(/\.$/, '') : amount_bdt;
+        return { value: allocation_key, label: `${received_at.slice(0, 16)} · BDT ${amount} · Receipt ${receipt_key} · Allocation ${allocation_key.slice(0, 8)}` };
+    });
+}
+
 export const isIndependentFulfilmentReviewer = (reviewerId, document) => {
     if (!identity(reviewerId) || document?.state !== 'submitted') return false;
     return [document.creator_id, document.last_editor_id, document.submitted_by]

@@ -18,6 +18,8 @@ Route::middleware([AuthenticationJsonResponse::class, 'web', 'auth:web', 'accoun
     ->group(function (): void {
         Route::get('/', [TradeFulfilmentDraftController::class, 'index'])->name('index');
         Route::get('workspace', [TradeFulfilmentDraftController::class, 'workspace'])->name('workspace');
+        Route::get('{receipt}/replacements', [TradeFulfilmentDraftController::class, 'receiptReplacements'])
+            ->where('kind', 'purchase')->whereUuid('receipt')->name('receipt-replacements');
         Route::get('supplier-bill-selection', [TradeFulfilmentDraftController::class, 'billSelection'])
             ->where('kind', 'purchase')->name('bill-selection');
         Route::post('supplier-bill-drafts', [TradeFulfilmentDraftController::class, 'saveReviewedBill'])

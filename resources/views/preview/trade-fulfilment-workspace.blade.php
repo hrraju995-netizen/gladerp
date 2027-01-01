@@ -96,8 +96,15 @@
                                   data-retry-receipt="{{ session('receipt_retry.receipt') }}" data-retry-key="{{ session('receipt_retry.key') }}">
                                 @csrf
                                 <input type="hidden" name="reversal_key">
-                                <label>Replacement allocation key <input name="replacement_allocation_key" maxlength="36" autocomplete="off"></label>
-                                <p>For one approved unposted bill only. Required when removing its only receipt. Use an unused, priced allocation from another posted receipt on this order. Leave blank to keep just the other receipts.</p>
+                                @if(\Illuminate\Support\Facades\Gate::check(['purchase.fulfilments.allocate_bill', 'purchase.fulfilments.submit_bill', 'purchase.fulfilments.return_bill']))
+                                    <div data-replacement-picker hidden>
+                                        <label>Replacement Goods Receipt
+                                            <select name="replacement_allocation_key" disabled></select>
+                                        </label>
+                                        <p role="status" data-replacement-status></p>
+                                        <button type="button" data-refresh-replacements>Refresh receipts</button>
+                                    </div>
+                                @endif
                                 <label>Reason for reversal <input name="reason" required maxlength="1000"></label>
                                 <button type="submit">Confirm full receipt reversal</button>
                             </form>

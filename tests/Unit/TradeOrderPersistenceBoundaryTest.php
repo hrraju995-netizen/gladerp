@@ -55,6 +55,20 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
 
     private const SECOND_RECEIPT = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 
+    public function test_replacement_choices_are_scoped_to_one_owned_approved_unposted_bill(): void
+    {
+        foreach (['only', 'shared', 'empty', 'posted', 'other', 'multiple', 'draft', 'missing'] as $case) {
+            [$service, $request, $trace] = $this->fulfilmentFixture(TradeOrderKind::Purchase, 'choices_'.$case);
+            $result = $service->receiptReplacements($request, self::ORDER, self::LINE);
+            $this->assertSame(self::LINE, $result['receipt_key']);
+            $this->assertSame(in_array($case, ['only', 'shared', 'empty'], true), $result['eligible']);
+            $this->assertSame(in_array($case, ['only', 'empty'], true), $result['required']);
+            $this->assertSame(in_array($case, ['only', 'shared'], true) ? [self::SECOND_LINE] : [], array_column($result['options'], 'allocation_key'));
+            $this->assertSame([], $trace->writes);
+            $this->assertSame([], $trace->unexpected);
+        }
+    }
+
     public function test_bill_selection_prices_only_reviewed_allocations_and_withholds_partial_subtotals(): void
     {
         foreach (['browse', 'review', 'two_halves', 'half_paisa', 'below_half', 'unpriced', 'unavailable'] as $case) {
@@ -1599,6 +1613,32 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
                     $this->assertStringContainsString('"receipt"."'.$receiptColumn.'" = "o"."'.$orderColumn.'"', $sql);
                 }
                 $this->assertStringContainsString('"receipt"."version" = "p"."receipt_version"', $sql);
+            }
+            if (str_starts_with($mode, 'choices_')) {
+                if (str_contains($sql, 'from "supplier_bill_draft_receipts" as "link"')) {
+                    $this->assertSame([self::ORDER, self::LINE], $bindings);
+                    $this->assertStringContainsString('"undo"."receipt_key" is null', $sql);
+                    $link = (object) ['bill_key' => self::BILL, 'state' => $mode === 'choices_draft' ? 'draft' : 'approved',
+                        'actor_id' => $mode === 'choices_other' ? 8 : 9, 'submitted_by' => 9, 'supplier_id' => 5,
+                        'warehouse_id' => 2, 'posted_bill' => $mode === 'choices_posted' ? self::BILL : null];
+
+                    return match ($mode) {
+                        'choices_multiple' => [$link, $link],
+                        'choices_missing' => [],
+                        default => [$link],
+                    };
+                }
+                if (str_contains($sql, 'from "supplier_bill_allocations" as "a"')) {
+                    $this->assertSame([9, 'purchase', 'approved', 5, 2, self::ORDER, self::LINE, 0, self::BILL], $bindings);
+                    foreach (['goods_receipt_reversals', 'COUNT(item.unit_price_bdt)', '"used"."allocation_key" = "a"."allocation_key"', '"used"."receipt_key" = "a"."receipt_key"', '"a"."receipt_key" <>'] as $constraint) {
+                        $this->assertStringContainsString($constraint, $sql);
+                    }
+
+                    return $mode === 'choices_empty' ? [] : [(object) ['receipt_key' => self::SECOND_RECEIPT, 'allocation_key' => self::SECOND_LINE, 'amount_bdt' => '120.00', 'received_at' => '2026-12-25 10:00:00']];
+                }
+                if (str_contains($sql, 'from "supplier_bill_draft_receipts"')) {
+                    return $mode === 'choices_shared' ? [(object) ['receipt_key' => self::SECOND_RECEIPT]] : [];
+                }
             }
             if (str_starts_with($mode, 'bill_selection_') && str_contains($sql, 'from "supplier_bill_allocations" as "a"')) {
                 $review = $mode !== 'bill_selection_browse';

@@ -242,6 +242,10 @@ class TradeOrderPresentationTest extends TestCase
         Gate::define('purchase.fulfilments.post', static fn (?User $user): bool => true);
         $this->assertStringNotContainsString('data-reverse-receipt', view('preview.trade-fulfilment-workspace', $receiptData)->render());
         Gate::define('accounting.journals.reverse', static fn (?User $user): bool => true);
+        $this->assertStringNotContainsString('data-replacement-picker', view('preview.trade-fulfilment-workspace', $receiptData)->render());
+        foreach (['allocate_bill', 'submit_bill', 'return_bill'] as $ability) {
+            Gate::define('purchase.fulfilments.'.$ability, static fn (?User $user): bool => true);
+        }
         $billKey = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
         $remainingOrder = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
         session(['receipt_status' => 'Reversed', 'receipt_review_orders' => [$billKey => $remainingOrder]]);
@@ -250,7 +254,9 @@ class TradeOrderPresentationTest extends TestCase
         $this->assertStringContainsString(route('trade.fulfilment-drafts.bill-review', ['kind' => 'purchase',
             'order' => $remainingOrder, 'bill' => $billKey, 'action' => 'submit'], false), $receiptHtml);
         $this->assertStringContainsString('data-reverse-receipt hidden', $receiptHtml);
-        $this->assertStringContainsString('name="replacement_allocation_key"', $receiptHtml);
+        $this->assertStringContainsString('<select name="replacement_allocation_key"', $receiptHtml);
+        $this->assertStringNotContainsString('<input name="replacement_allocation_key"', $receiptHtml);
+        $this->assertStringContainsString('data-refresh-replacements', $receiptHtml);
         $this->assertStringContainsString('Resubmit the corrected draft for independent approval', $receiptHtml);
         $this->assertStringContainsString(route('purchase.receipts.reverse', [$orderKey, '__receipt__'], false), $receiptHtml);
         $this->assertStringContainsString('name="reversal_key"', $receiptHtml);

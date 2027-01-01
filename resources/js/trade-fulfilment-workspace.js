@@ -1,7 +1,7 @@
 // Protected-route UI source. Initialization never sends a request or writes a draft.
 import { renderQuantityDocumentReview } from './quantity-document-review.js';
 import { reviewFulfilmentOrderLines } from './fulfilment-order-reference.js';
-import { isIndependentFulfilmentReviewer, matchesFulfilmentEditAcknowledgement } from './trade-fulfilment-acknowledgement.js';
+import { receiptReplacementOptions, isIndependentFulfilmentReviewer, matchesFulfilmentEditAcknowledgement } from './trade-fulfilment-acknowledgement.js';
 
 document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
     const find = (selector) => root.querySelector(selector);
@@ -78,8 +78,45 @@ document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
     const postingNotice = find('[data-fulfil-posting-status]');
     const correction = find('[data-reverse-receipt]');
     const reverseForm = correction?.querySelector('form');
+    const picker = reverseForm?.querySelector('[data-replacement-picker]');
+    const replacement = picker?.querySelector('select');
+    const refreshReplacements = picker?.querySelector('[data-refresh-replacements]');
+    const reverseButton = reverseForm?.querySelector('button[type="submit"]');
+    let lookup = 0;
+    const loadReplacements = async () => {
+        const receipt = reverseForm.dataset.receipt;
+        if (!picker || !correction.open || correction.hidden || !validKey(receipt)) return;
+        const sequence = ++lookup;
+        const notice = picker.querySelector('[data-replacement-status]');
+        picker.hidden = false;
+        refreshReplacements.disabled = replacement.disabled = reverseButton.disabled = true;
+        replacement.replaceChildren(new Option('Loading receipts…', ''));
+        notice.textContent = 'Checking this bill and available receipts…';
+        try {
+            const result = await request(`${base}/${receipt}/replacements`, 'GET');
+            if (sequence !== lookup) return;
+            const options = receiptReplacementOptions(result, receipt);
+            picker.hidden = !result.eligible;
+            replacement.required = result.required;
+            replacement.disabled = !options.length;
+            replacement.replaceChildren(new Option(result.required ? 'Select a receipt' : 'Keep only the other receipts', ''),
+                ...options.map(({ label, value }) => new Option(label, value)));
+            notice.textContent = options.length
+                ? (result.required ? 'Choose a replacement for the only receipt on this bill.' : 'Optional. Select a receipt to replace the one being reversed.')
+                : 'No eligible receipts on this order.' + (result.required ? ' A replacement is required to continue.' : '');
+            reverseButton.disabled = result.required && !options.length;
+        } catch {
+            if (sequence !== lookup) return;
+            replacement.replaceChildren(new Option('Receipts unavailable', ''));
+            notice.textContent = 'Could not check replacement receipts. Refresh to retry.';
+        } finally {
+            if (sequence === lookup) refreshReplacements.disabled = false;
+        }
+    };
+    correction?.addEventListener('toggle', loadReplacements);
+    refreshReplacements?.addEventListener('click', loadReplacements);
     reverseForm?.addEventListener('submit', (event) => {
-        if (busy || pending || dirty() || correction.hidden || reverseForm.dataset.receipt !== current?.draft_key) {
+        if (reverseButton.disabled || busy || pending || dirty() || correction.hidden || reverseForm.dataset.receipt !== current?.draft_key) {
             event.preventDefault();
             message('Reload the posted receipt before reversing.');
         }
@@ -89,6 +126,11 @@ document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
             correction.open = false;
             correction.hidden = recorded !== true || !validKey(current?.draft_key) || !!reversal;
             reverseForm.reset();
+            if (picker) {
+                ++lookup;
+                picker.hidden = replacement.disabled = reverseButton.disabled = true;
+                replacement.replaceChildren();
+            }
             reverseForm.removeAttribute('action');
             delete reverseForm.dataset.receipt;
             if (!correction.hidden) {
