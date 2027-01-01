@@ -581,7 +581,10 @@ final class SupplierSettlementService
                 }
                 if ($originalRow->source_type === 'supplier_bill') {
                     $billPosting = $this->connection->table('supplier_bill_postings')->useWritePdo()
-                        ->where('bill_key', $originalRow->source_id)->lockForUpdate()->first(['supplier_id', 'warehouse_id', 'payable_bdt']);
+                        ->where('bill_key', $originalRow->source_id)->where('journal_entry_id', $journalEntryId)
+                        ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('supplier_bill_drafts as corrected')
+                            ->whereColumn('corrected.bill_key', 'supplier_bill_postings.bill_key')->whereNotNull('corrected.correction_charges'))
+                        ->lockForUpdate()->first(['supplier_id', 'warehouse_id', 'payable_bdt']);
                     if ($billPosting === null) {
                         throw new DomainException('Posted Supplier Bill link is missing.');
                     }

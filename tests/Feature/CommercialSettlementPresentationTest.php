@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\CommercialChargeBreakdown;
+use App\Models\User;
+use Illuminate\Support\Facades\Gate;
 use Tests\TestCase;
 
 /** Blade/route declarations only; no browser, authentication or database execution. */
@@ -19,6 +21,7 @@ class CommercialSettlementPresentationTest extends TestCase
             'bills.post-itemized',
             'bills.corrected',
             'bills.post-corrected',
+            'bills.reverse-corrected',
             'invoices.charges',
             'invoices.post-itemized',
             'delivery-rules.store',
@@ -42,6 +45,7 @@ class CommercialSettlementPresentationTest extends TestCase
             'bills.post-itemized' => ['POST'],
             'bills.corrected' => ['GET', 'HEAD'],
             'bills.post-corrected' => ['POST'],
+            'bills.reverse-corrected' => ['POST'],
             'invoices.charges' => ['POST'],
             'invoices.post-itemized' => ['POST'],
             'delivery-rules.store' => ['POST'],
@@ -74,6 +78,20 @@ class CommercialSettlementPresentationTest extends TestCase
         $posted = view('preview.supplier-bill-review-result', [...$data, 'posting' => (object) ['journal_entry_id' => 701, 'posting_date' => '2026-12-15', 'reversal_id' => null]])->render();
         $this->assertStringContainsString('Journal #701', $posted);
         $this->assertStringNotContainsString('name="entry_key"', $posted);
+        $this->assertStringNotContainsString('name="reversal_key"', $posted);
+        Gate::define('accounting.journals.reverse', static fn (?User $user): bool => true);
+        $posting = (object) ['journal_entry_id' => 701, 'posting_date' => '2026-12-15', 'reversal_id' => null];
+        $form = view('preview.supplier-bill-review-result', [...$data, 'posting' => $posting])->render();
+        foreach (['name="journal_id" value="701"', 'name="reversal_key"', 'name="review_hash"', 'name="reason"', 'min="2026-12-15"', 'reverse-corrected'] as $field) {
+            $this->assertStringContainsString($field, $form);
+        }
+        $posting->reversal_id = 702;
+        $posting->reversal_date = '2026-12-16';
+        $posting->reversal_reason = 'Duplicate posting';
+        $reversed = view('preview.supplier-bill-review-result', [...$data, 'posting' => $posting])->render();
+        $this->assertStringContainsString('Reversal journal #702', $reversed);
+        $this->assertStringContainsString('Duplicate posting', $reversed);
+        $this->assertStringNotContainsString('name="reversal_key"', $reversed);
     }
 
     public function test_commercial_workspace_gates_each_mutation_control_cleanly(): void

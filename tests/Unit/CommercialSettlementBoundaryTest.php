@@ -7,6 +7,7 @@ namespace Tests\Unit;
 use App\CommercialChargeBreakdown;
 use App\CommercialChargePostingAuthorization;
 use App\CommercialSettlementService;
+use App\FinancialPostingAuthorization;
 use App\GeneralLedgerReport;
 use App\Http\CommercialSettlementController;
 use App\Models\User;
@@ -96,11 +97,70 @@ class CommercialSettlementBoundaryTest extends TestCase
                 $trial = GeneralLedgerReport::trialBalance($accounts, [$journal]);
                 $this->assertSame('1270.00', $trial['movement_debit_bdt']);
                 $this->assertSame('1270.00', $trial['movement_credit_bdt']);
+                $this->assertCorrectedBillReversal(clone $scenario, $journal, $accounts);
             } catch (DomainException|RuntimeException $error) {
                 $this->assertNotContains($mode, ['post', 'retry'], $error->getMessage());
                 $this->assertCount($mode === 'fail' ? 2 : 0, $writes, $mode);
                 if ($mode === 'fail') {
                     unset($scenario->existing);
+                }
+            }
+        }
+    }
+
+    private function assertCorrectedBillReversal(object $scenario, PostedJournalEntry $journal, array $accounts): void
+    {
+        $scenario->original = $journal;
+        $key = '55555555-5555-4555-8555-555555555555';
+        foreach (['closed', 'stale', 'early', 'tampered', 'invalid_lines', 'dependent', 'write_failure', 'undo', 'replay', 'conflict'] as $mode) {
+            $scenario->mode = $mode;
+            $writes = $lines = [];
+            $connection = $this->billPostingConnection($writes, $lines, $scenario);
+            $gate = $this->createMock(Gate::class);
+            $gate->method('forUser')->willReturnSelf();
+            $abilities = [];
+            $gate->method('authorize')->willReturnCallback(static function (string $ability) use (&$abilities): Response {
+                $abilities[] = $ability;
+
+                return Response::allow();
+            });
+            $finance = $this->createMock(FinancialPostingAuthorization::class);
+            $service = new CommercialSettlementService($connection, $gate, null, $finance);
+            try {
+                $result = $service->reverseCorrectedBill($this->request(), self::BILL_KEY, 701,
+                    $mode === 'stale' ? str_repeat('0', 64) : $scenario->hash, $key,
+                    $mode === 'early' ? '2026-12-14' : '2026-12-16', $mode === 'conflict' ? 'Different reason' : 'Incorrect posting');
+                $this->assertContains($mode, ['undo', 'replay']);
+                $this->assertSame(['reversal_id' => 702, 'replayed' => $mode === 'replay'], $result);
+                if ($mode === 'replay') {
+                    $this->assertSame([], $writes);
+
+                    continue;
+                }
+                $this->assertSame(['accounting.journals.reverse', 'accounting.journals.reverse', 'purchase.bills.post_itemized'], $abilities);
+                $this->assertCount(1, $writes);
+                $this->assertStringContainsString('insert into "journal_entry_lines"', $writes[0]);
+                $rows = array_chunk($lines, 9);
+                $this->assertSame(['credit', 'credit', 'credit', 'credit', 'debit', 'debit', 'debit'], array_column($rows, 7));
+                $this->assertSame(array_column($journal->lines, 'amount_bdt'), array_column($rows, 1));
+                $this->assertSame(array_column($journal->lines, 'account_id'), array_column($rows, 0));
+                $undo = PostedJournalEntry::restore(702, $key, 'reversal', 701, 'Incorrect posting', 'supplier_bill', self::BILL_KEY,
+                    '2026-12-16', 9, array_map(static fn (array $values): array => array_combine([
+                        'account_id', 'amount_bdt', 'bill_key', 'customer_id', 'invoice_key', 'journal_entry_id', 'line_number', 'side', 'supplier_id',
+                    ], $values), $rows));
+                $this->assertSame($undo->fingerprint(), $scenario->undo->request_hash);
+                $entries = [$journal, $undo];
+                $this->assertSame('0.00', GeneralLedgerReport::supplierStatement(44, $accounts, $entries)['closing_payable_bdt']);
+                $this->assertSame('1170.00', GeneralLedgerReport::supplierPayableAging('2026-12-15', $accounts, $entries)['total_outstanding_bdt']);
+                $this->assertSame('0.00', GeneralLedgerReport::supplierPayableAging('2026-12-16', $accounts, $entries)['total_outstanding_bdt']);
+                $trial = GeneralLedgerReport::trialBalance($accounts, $entries);
+                $this->assertSame('0.00', $trial['closing_debit_bdt']);
+                $this->assertSame('0.00', $trial['closing_credit_bdt']);
+            } catch (DomainException|RuntimeException $error) {
+                $this->assertNotContains($mode, ['undo', 'replay'], $error->getMessage());
+                $this->assertCount($mode === 'write_failure' ? 1 : 0, $writes, $mode);
+                if ($mode === 'write_failure') {
+                    unset($scenario->undo);
                 }
             }
         }
@@ -357,7 +417,37 @@ class CommercialSettlementBoundaryTest extends TestCase
             $scenario->hash = $billHash;
             $scenario->bill = compact('charges', 'invoice', 'row', 'item');
         }
-        $selectCallback = function (string $sql) use ($billHash, $scenario): array {
+        $selectCallback = function (string $sql, array $bindings = []) use ($billHash, $scenario): array {
+            if (isset($scenario->original)) {
+                $original = $scenario->original;
+                if (str_contains($sql, 'from "journal_entries"')) {
+                    if (str_contains($sql, '"reverses_entry_id"')) {
+                        return isset($scenario->undo) ? [$scenario->undo] : [];
+                    }
+
+                    return [(object) ['id' => 701, 'entry_key' => self::ENTRY_KEY, 'source_type' => 'supplier_bill', 'source_id' => self::BILL_KEY,
+                        'posting_date' => '2026-12-15', 'posted_by' => 9, 'balanced_total_bdt' => $original->balancedTotalBdt, 'request_hash' => $original->fingerprint()]];
+                }
+                if (str_contains($sql, 'from "journal_entry_lines" as "ap"')) {
+                    $this->assertStringContainsString('"undo"."posting_date" >', $sql);
+
+                    return $scenario->mode === 'dependent' ? [(object) ['id' => 123]] : [];
+                }
+                if (str_contains($sql, 'from "journal_entry_lines"')) {
+                    $lines = $original->lines;
+                    if ($scenario->mode === 'invalid_lines') {
+                        $lines[0]['account_id'] = 9999;
+                    }
+
+                    return array_map(static fn (array $line): object => (object) $line, $lines);
+                }
+                if (str_contains($sql, 'insert into "journal_entries"')) {
+                    $this->assertSame(['reversal', 701, 'Incorrect posting', 'supplier_bill', self::BILL_KEY], array_slice($bindings, 1, 5));
+                    $scenario->undo = (object) ['id' => 702, 'posted_by' => 9, 'request_hash' => $bindings[8]];
+
+                    return [(object) ['id' => 702]];
+                }
+            }
             if ($scenario) {
                 $charges = $scenario->bill['charges'];
                 if (str_contains($sql, 'from "supplier_bill_drafts"')) {
@@ -437,17 +527,21 @@ class CommercialSettlementBoundaryTest extends TestCase
 
         $connection->method('select')->willReturnCallback($selectCallback);
         $connection->method('selectFromWriteConnection')->willReturnCallback(
-            static fn (string $sql, array $bindings = []): array => $selectCallback($sql),
+            static fn (string $sql, array $bindings = []): array => $selectCallback($sql, $bindings),
         );
         $connection->method('insert')->willReturnCallback(static function (string $sql, array $bindings = []) use (&$writes, &$lineBindings, $scenario): bool {
             $writes[] = $sql;
             if ($scenario && str_contains($sql, 'insert into "supplier_bill_postings"')) {
-                $scenario->existing = (object) ['journal_entry_id' => $bindings[3], 'payable_bdt' => $bindings[6], 'posting_hash' => $bindings[8]];
+                $scenario->existing = (object) ['supplier_id' => $bindings[1], 'warehouse_id' => $bindings[2], 'journal_entry_id' => $bindings[3],
+                    'debit_account_id' => $bindings[4], 'payable_account_id' => $bindings[5], 'payable_bdt' => $bindings[6],
+                    'posting_date' => $bindings[7], 'posting_hash' => $bindings[8], 'posted_by' => $bindings[9]];
 
                 return $scenario->mode !== 'fail';
             }
             if (str_contains($sql, 'insert into "journal_entry_lines"')) {
                 $lineBindings = $bindings;
+
+                return ($scenario->mode ?? null) !== 'write_failure';
             }
 
             return true;

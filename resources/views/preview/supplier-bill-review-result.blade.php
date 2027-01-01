@@ -25,6 +25,26 @@
         @if(isset($errors) && $errors->any())<p role="alert">{{ $errors->first() }}</p>@endif
         @if($posting)
             <p role="status">Journal #{{ $posting->journal_entry_id }} · {{ $posting->posting_date }} · {{ $posting->reversal_id ? 'Reversed' : 'Posted to Accounts Payable and General Ledger' }}</p>
+            @if($posting->reversal_id)
+                <p>Reversal journal #{{ $posting->reversal_id }} · {{ $posting->reversal_date }} · {{ $posting->reversal_reason }}</p>
+                <p>The original amounts above are retained for audit. The reversal offsets the posting on the reversal date.</p>
+            @else
+                @can('accounting.journals.reverse')
+                    <details @if(old('reversal_key')) open @endif>
+                        <summary>Reverse corrected Supplier Bill posting</summary>
+                        <p>This debits Accounts Payable by {{ $charges->netSettlementBdt }} BDT and reverses every original ledger line, including charges. Goods Receipt quantities stay unchanged.</p>
+                        <form method="post" action="{{ route('commercial.settlements.bills.reverse-corrected', ['bill' => $billKey], false) }}">
+                            @csrf
+                            <input type="hidden" name="journal_id" value="{{ $posting->journal_entry_id }}">
+                            <input type="hidden" name="review_hash" value="{{ $bill['header']->submitted_hash }}">
+                            <input type="hidden" name="reversal_key" value="{{ old('reversal_key', (string) \Illuminate\Support\Str::uuid()) }}">
+                            <label>Reversal date <input type="date" name="reversal_date" required min="{{ $posting->posting_date }}" value="{{ old('reversal_date', now('Asia/Dhaka')->toDateString()) }}"></label>
+                            <label>Reason <input name="reason" required maxlength="1000" value="{{ old('reason') }}"></label>
+                            <button type="submit">Confirm AP and General Ledger reversal</button>
+                        </form>
+                    </details>
+                @endcan
+            @endif
         @else
             <form method="post" action="{{ route('commercial.settlements.bills.post-corrected', ['bill' => $billKey], false) }}">
                 @csrf

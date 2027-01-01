@@ -26,6 +26,7 @@ final class CommercialSettlementService
         private Connection $connection,
         private Gate $gate,
         private ?CommercialChargePostingAuthorization $postingAuthorization = null,
+        private ?FinancialPostingAuthorization $finance = null,
     ) {}
 
     /**
@@ -159,6 +160,21 @@ final class CommercialSettlementService
         );
     }
 
+    private function lockedCorrectedBill(string $billKey, int $actor): array
+    {
+        $draft = $this->connection->table('supplier_bill_drafts')->useWritePdo()->where('bill_key', $billKey)
+            ->where('state', 'approved')->whereNotNull('correction_charges')->lockForUpdate()->first(['supplier_id', 'warehouse_id', 'actor_id']);
+        if (! $draft) {
+            throw new DomainException('Reapproved corrected bill not found.');
+        }
+        $supplier = $this->identity($draft->supplier_id);
+        $warehouse = $this->identity($draft->warehouse_id);
+        $this->requireWarehouseAndParty($actor, $warehouse, 'suppliers', $supplier);
+
+        return (new TradeFulfilmentDraftService($this->connection, $this->gate))
+            ->verifiedCorrectedBill($billKey, $supplier, $warehouse, $this->identity($draft->actor_id));
+    }
+
     /** @return array{bill:array,posting:?object} */
     public function reviewCorrectedBill(Request $request, string $billKey): array
     {
@@ -166,21 +182,93 @@ final class CommercialSettlementService
 
         return $this->inTransaction($request, 'purchase.bills.post_itemized', 'Corrected bill review unavailable.', false,
             function (int $actor) use ($billKey): array {
-                $draft = $this->connection->table('supplier_bill_drafts')->useWritePdo()->where('bill_key', $billKey)
-                    ->where('state', 'approved')->whereNotNull('correction_charges')->lockForUpdate()->first(['supplier_id', 'warehouse_id', 'actor_id']);
-                if (! $draft) {
-                    throw new DomainException('Reapproved corrected bill not found.');
-                }
-                $supplier = $this->identity($draft->supplier_id);
-                $warehouse = $this->identity($draft->warehouse_id);
-                $this->requireWarehouseAndParty($actor, $warehouse, 'suppliers', $supplier);
-                $bill = (new TradeFulfilmentDraftService($this->connection, $this->gate))
-                    ->verifiedCorrectedBill($billKey, $supplier, $warehouse, $this->identity($draft->actor_id));
+                $bill = $this->lockedCorrectedBill($billKey, $actor);
                 $posting = $this->connection->table('supplier_bill_postings as p')->useWritePdo()
                     ->leftJoin('journal_entries as undo', 'undo.reverses_entry_id', '=', 'p.journal_entry_id')
-                    ->where('p.bill_key', $billKey)->first(['p.journal_entry_id', 'p.posting_date', 'undo.id as reversal_id']);
+                    ->where('p.bill_key', $billKey)->first(['p.journal_entry_id', 'p.posting_date', 'undo.id as reversal_id', 'undo.posting_date as reversal_date', 'undo.reversal_reason']);
 
                 return ['bill' => $bill, 'posting' => $posting];
+            });
+    }
+
+    private function supplierPostingHash(?string $reviewHash, string $billKey, string $entryKey, int $supplierId,
+        int $warehouseId, string $date, bool $separateDiscount, CommercialChargeBreakdown $charges, array $lines): string
+    {
+        return hash('sha256', json_encode([
+            'itemized_supplier_bill_posting', ...($reviewHash !== null ? [$reviewHash] : []),
+            $billKey, $entryKey, $supplierId, $warehouseId, $date, $separateDiscount, $charges->snapshot(), $lines,
+        ], JSON_THROW_ON_ERROR));
+    }
+
+    /** @return array{reversal_id:int,replayed:bool} */
+    public function reverseCorrectedBill(Request $request, string $billKey, int $journalId, string $reviewHash,
+        string $entryKey, string $date, string $reason): array
+    {
+        $this->requireUuid($billKey, $entryKey);
+        $date = SupplierPaymentDocument::validateCalendarDate($date);
+        $reason = trim($reason);
+        if (! $this->finance || $journalId < 1 || ! SupplierPaymentDocument::validReturnReason($reason)) {
+            throw new DomainException('A valid reversal reason and posting authorization are required.');
+        }
+
+        return $this->inTransaction($request, 'accounting.journals.reverse', 'Reversal not confirmed. Review the original journal before retrying.', false,
+            function (int $actor) use ($request, $billKey, $journalId, $reviewHash, $entryKey, $date, $reason): array {
+                $this->authorizeGateOnly($request, 'purchase.bills.post_itemized');
+                $this->assertPostingDateOpen($date);
+                $bill = $this->lockedCorrectedBill($billKey, $actor);
+                $posting = $this->connection->table('supplier_bill_postings')->useWritePdo()->where('bill_key', $billKey)
+                    ->where('journal_entry_id', $journalId)->lockForUpdate()->first();
+                if (! $posting || ! hash_equals($bill['header']->submitted_hash, $reviewHash)
+                    || (int) $posting->supplier_id !== $bill['supplier_id'] || (int) $posting->warehouse_id !== $bill['warehouse_id']
+                    || $posting->payable_bdt !== $bill['correction']->netSettlementBdt || $date < $posting->posting_date) {
+                    throw new DomainException('Check the approved bill, posting and reversal date.');
+                }
+                $row = $this->connection->table('journal_entries')->useWritePdo()->where('id', $journalId)
+                    ->where('kind', 'posting')->where('source_type', 'supplier_bill')->where('source_id', $billKey)
+                    ->where('posting_date', $posting->posting_date)->where('posted_by', $posting->posted_by)->lockForUpdate()->first();
+                if (! $row) {
+                    throw new DomainException('Original supplier journal is missing.');
+                }
+                $writer = new SalesJournalWriter($this->connection);
+                $original = $writer->original($row);
+                $lines = array_map(static function (array $line): array {
+                    unset($line['line_number']);
+
+                    return $line;
+                }, $original->lines);
+                $ap = $lines[array_key_last($lines)];
+                if ($ap['bill_key'] !== $billKey || $ap['supplier_id'] !== $bill['supplier_id'] || $ap['side'] !== 'credit'
+                    || $ap['account_id'] !== (int) $posting->payable_account_id || $ap['amount_bdt'] !== $posting->payable_bdt
+                    || $lines[0]['account_id'] !== (int) $posting->debit_account_id) {
+                    throw new DomainException('Original payable control line mismatch.');
+                }
+                $matches = fn (bool $separate): bool => hash_equals($posting->posting_hash, $this->supplierPostingHash(
+                    $reviewHash, $billKey, $original->entryKey, $bill['supplier_id'], $bill['warehouse_id'],
+                    $original->postingDate, $separate, $bill['correction'], $lines));
+                if (! $matches(false) && ! $matches(true)) {
+                    throw new DomainException('The posted charge lines do not match the approved bill.');
+                }
+
+                $this->finance->authorizeJournalReversal($this->connection, $journalId, $actor, $date, $reason);
+                $undo = $original->reverse($journalId + 1, $entryKey, $date, $actor, $reason);
+                $existing = $this->connection->table('journal_entries')->useWritePdo()
+                    ->where('reverses_entry_id', $journalId)->lockForUpdate()->first();
+                if ($existing) {
+                    if ((int) $existing->posted_by !== $actor || ! hash_equals($existing->request_hash, $undo->fingerprint())) {
+                        throw new DomainException('The bill has already been reversed.');
+                    }
+
+                    return ['reversal_id' => $this->identity($existing->id), 'replayed' => true];
+                }
+                if ($this->connection->table('journal_entry_lines as ap')->useWritePdo()
+                    ->join('journal_entries as j', 'j.id', '=', 'ap.journal_entry_id')
+                    ->leftJoin('journal_entries as undo', 'undo.reverses_entry_id', '=', 'j.id')
+                    ->where('ap.bill_key', $billKey)->where('j.kind', 'posting')->where('j.id', '<>', $journalId)
+                    ->where(fn ($q) => $q->whereNull('undo.id')->orWhere('undo.posting_date', '>', $date))->first(['j.id'])) {
+                    throw new DomainException('Reverse linked payments, returns and credit transactions before this date.');
+                }
+
+                return ['reversal_id' => $writer->insert($undo, now('UTC')), 'replayed' => false];
             });
     }
 
@@ -285,18 +373,8 @@ final class CommercialSettlementService
                 $debitAccountId = $this->identity($accounts['debit_account_id'] ?? null);
                 $payableAccountId = $this->identity($accounts['payable_account_id'] ?? null);
 
-                $postingHash = hash('sha256', json_encode([
-                    'itemized_supplier_bill_posting',
-                    ...($corrected ? [$reviewHash] : []),
-                    $billKey,
-                    $entryKey,
-                    $supplierId,
-                    $warehouseId,
-                    $normalizedDate,
-                    $separateDiscountLedger,
-                    $breakdown->snapshot(),
-                    $rawLines,
-                ], JSON_THROW_ON_ERROR));
+                $postingHash = $this->supplierPostingHash($reviewHash, $billKey, $entryKey, $supplierId, $warehouseId,
+                    $normalizedDate, $separateDiscountLedger, $breakdown, $rawLines);
 
                 $existing = $this->connection->table('supplier_bill_postings')->useWritePdo()
                     ->where('bill_key', $billKey)

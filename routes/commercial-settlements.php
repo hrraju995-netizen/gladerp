@@ -10,6 +10,7 @@ Route::middleware([AuthenticationJsonResponse::class, 'web', 'auth:web', 'accoun
     ->prefix('commercial/settlements')->name('commercial.settlements.')->group(function (): void {
         Route::get('workspace', [CommercialSettlementController::class, 'workspace'])->name('workspace');
         Route::get('bills/corrected', [CommercialSettlementController::class, 'reviewCorrectedBill'])->name('bills.corrected');
+        Route::post('bills/{bill}/reverse-corrected', [CommercialSettlementController::class, 'reverseCorrectedBill'])->whereUuid('bill')->name('bills.reverse-corrected');
         Route::post('bills/{bill}/post-corrected', [CommercialSettlementController::class, 'postCorrectedBill'])->whereUuid('bill')->name('bills.post-corrected');
         Route::post('bills/{bill}/charges', [CommercialSettlementController::class, 'determineSupplierBillCharges'])->name('bills.charges');
         Route::post('bills/{bill}/post-itemized', [CommercialSettlementController::class, 'postItemizedSupplierBill'])->name('bills.post-itemized');

@@ -56,6 +56,8 @@
                     <td>
                         @if(!empty($receiptCorrections))
                             Original bill amounts are shown above. See the Supplier Statement for receipt adjustments and current outstanding amounts.
+                        @elseif(isset($postingReversal))
+                            Posting reversed by journal #{{ $postingReversal->id }} on {{ $postingReversal->posting_date }}. Original payable {{ $correction->netSettlementBdt }} BDT.
                         @elseif(isset($correction))
                             <strong>{{ $payable ? 'Active payable' : 'Proposed payable' }} · {{ $correction->netSettlementBdt }} BDT</strong>
                         @elseif(($payable ?? null) !== null)

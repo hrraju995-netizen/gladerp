@@ -809,7 +809,15 @@ final class TradeFulfilmentDraftService
             }
         }
 
+        $postingReversal = null;
+        if ($order && $correction && $payable) {
+            $postingReversal = $this->connection->table('supplier_bill_postings as p')->useWritePdo()
+                ->join('journal_entries as undo', 'undo.reverses_entry_id', '=', 'p.journal_entry_id')
+                ->where('p.bill_key', $billKey)->first(['undo.id', 'undo.posting_date']);
+        }
+
         return ['header' => $header, 'invoice' => $invoice, 'rows' => $rows, 'items' => $items, 'order' => $order,
+            'postingReversal' => $postingReversal,
             'payable' => $payable, 'correction' => $correction, 'receiptCorrections' => $receiptCorrections, ...$amounts];
     }
 

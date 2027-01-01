@@ -98,6 +98,30 @@ final class CommercialSettlementController
         ], 200, self::HEADERS);
     }
 
+    public function reverseCorrectedBill(Request $request, string $bill): RedirectResponse
+    {
+        Gate::authorize('accounting.journals.reverse');
+        Gate::authorize('purchase.bills.post_itemized');
+        $billKey = $this->uuid($bill, 'bill');
+        $data = Validator::make(['payload' => $request->except('_token')], [
+            'payload' => ['required', 'array:journal_id,reversal_key,reversal_date,reason,review_hash'],
+            'payload.journal_id' => ['required', 'integer', 'min:1'],
+            'payload.reversal_key' => ['required', 'uuid:4'],
+            'payload.reversal_date' => ['required', 'date_format:Y-m-d'],
+            'payload.reason' => ['required', 'string', 'max:1000', 'not_regex:/[[:cntrl:]]/u'],
+            'payload.review_hash' => ['required', 'string', 'regex:/\A[a-f0-9]{64}\z/'],
+        ])->validate()['payload'];
+        $redirect = redirect()->route('commercial.settlements.bills.corrected', ['bill' => $billKey]);
+        try {
+            app(CommercialSettlementService::class)->reverseCorrectedBill($request, $billKey, (int) $data['journal_id'],
+                $data['review_hash'], strtolower($data['reversal_key']), $data['reversal_date'], $data['reason']);
+        } catch (DomainException|RuntimeException $error) {
+            return $redirect->withInput($data)->withErrors(['reversal' => $error->getMessage()]);
+        }
+
+        return $redirect;
+    }
+
     public function postCorrectedBill(Request $request, string $bill): RedirectResponse
     {
         Gate::authorize('purchase.bills.post_itemized');
