@@ -79,6 +79,9 @@
         @if($kind === 'purchase')
             @if(session('receipt_status'))
                 <p role="status">{{ session('receipt_status') }}</p>
+                @foreach(session('receipt_review_orders', []) as $billKey => $reviewOrder)
+                    <p><a href="{{ route('trade.fulfilment-drafts.bill-review', ['kind' => 'purchase', 'order' => $reviewOrder, 'bill' => $billKey, 'action' => 'submit'], false) }}">Review corrected bill {{ $billKey }} for resubmission</a></p>
+                @endforeach
             @endif
             @if(isset($errors) && $errors->any())
                 <p role="alert">{{ $errors->first() }}</p>
@@ -88,11 +91,13 @@
                     @can('accounting.journals.reverse')
                         <details data-reverse-receipt hidden>
                             <summary>Reverse Goods Receipt</summary>
-                            <p>This removes all stock from this receipt. For a shared posted bill, only this receipt’s share of goods and charges is deducted. Other posted bills belonging solely to this receipt are reversed in full. For your own shared draft, the selected receipt is removed and any pending submission returns to draft for review. Resolve approved unposted bills, payments and purchase returns first.</p>
+                            <p>This removes all stock from this receipt. For a shared posted bill, only this receipt’s share of goods and charges is deducted. Other posted bills belonging solely to this receipt are reversed in full. For your own shared draft, the selected receipt is removed and any pending submission returns to draft for review. For your approved unposted bill, reversal cancels approval and any payable calculation. Resubmit the corrected draft for independent approval, then calculate the payable again. Resolve payments and purchase returns first.</p>
                             <form method="post" data-action="{{ route('purchase.receipts.reverse', [$orderKey, '__receipt__'], false) }}"
                                   data-retry-receipt="{{ session('receipt_retry.receipt') }}" data-retry-key="{{ session('receipt_retry.key') }}">
                                 @csrf
                                 <input type="hidden" name="reversal_key">
+                                <label>Replacement allocation key <input name="replacement_allocation_key" maxlength="36" autocomplete="off"></label>
+                                <p>For one approved unposted bill only. Required when removing its only receipt. Use an unused, priced allocation from another posted receipt on this order. Leave blank to keep just the other receipts.</p>
                                 <label>Reason for reversal <input name="reason" required maxlength="1000"></label>
                                 <button type="submit">Confirm full receipt reversal</button>
                             </form>

@@ -7,6 +7,7 @@ namespace App;
 use DomainException;
 use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Database\Connection;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -15,10 +16,10 @@ final class GoodsReceiptReversal
 {
     public const STOCK = 'goods_receipt_reversal';
 
-    public function __construct(private Connection $connection, private StockPostingAuthorization $stock, private FinancialPostingAuthorization $finance, private Gate $gate) {}
+    public function __construct(private Connection $connection, private StockPostingAuthorization $stock, private FinancialPostingAuthorization $finance, private Gate $gate, private ?Builder $candidates = null) {}
 
-    /** @return array{journal_ids:array<string,int>,detached_bill_keys:list<string>,replayed:bool} */
-    public function post(TradeOrderDocument $order, TradeFulfilmentDraft $draft, int $actor, string $key, string $reason): array
+    /** @return array{journal_ids:array<string,int>,detached_bill_keys:list<string>,review_orders:array<string,string>,replayed:bool} */
+    public function post(TradeOrderDocument $order, TradeFulfilmentDraft $draft, int $actor, string $key, string $reason, ?string $replacement = null): array
     {
         if ($this->connection->transactionLevel() < 1 || $order->kind !== TradeOrderKind::Purchase
             || $draft->state !== OrderApprovalState::Approved || ! SupplierPaymentDocument::validReturnReason($reason)) {
@@ -50,7 +51,11 @@ final class GoodsReceiptReversal
 
             $detached = json_decode($prior->detached_drafts ?? '[]', true, 512, JSON_THROW_ON_ERROR);
 
-            return ['journal_ids' => $ids, 'detached_bill_keys' => array_keys($detached), 'replayed' => true];
+            if ((array_values($detached)[0]['replacement_allocation_key'] ?? null) !== $replacement) {
+                throw new DomainException('Conflicting replacement allocation.');
+            }
+
+            return ['journal_ids' => $ids, 'detached_bill_keys' => array_keys($detached), 'review_orders' => $this->reviewOrders($detached), 'replayed' => true];
         }
         $date = now('Asia/Dhaka')->format('Y-m-d');
         $locks = $this->connection->table('fiscal_period_locks')->useWritePdo()
@@ -62,7 +67,7 @@ final class GoodsReceiptReversal
             throw new DomainException('Reverse purchase returns first.');
         }
         $writer = new SalesJournalWriter($this->connection);
-        [$journals,$detached] = $this->correctBills($order, $receipt, $writer, $actor, $date, $reason);
+        [$journals,$detached] = $this->correctBills($order, $receipt, $writer, $actor, $date, $reason, $replacement);
         $now = now('UTC');
         foreach ($movements as $movement) {
             if (! $this->connection->table('stock_ledger_entries')->insert([...$movement, 'recorded_at' => $now])) {
@@ -81,17 +86,33 @@ final class GoodsReceiptReversal
             throw new RuntimeException('Receipt reversal audit failed.');
         }
 
-        return ['journal_ids' => $ids, 'detached_bill_keys' => array_keys($detached), 'replayed' => false];
+        return ['journal_ids' => $ids, 'detached_bill_keys' => array_keys($detached), 'review_orders' => $this->reviewOrders($detached), 'replayed' => false];
+    }
+
+    /** @return array<string,string> */
+    private function reviewOrders(array $detached): array
+    {
+        $orders = [];
+        foreach ($detached as $bill => $audit) {
+            if (isset($audit['review_order_key'])) {
+                $orders[$bill] = $audit['review_order_key'];
+            }
+        }
+
+        return $orders;
     }
 
     /** @return array{array<string,PostedJournalEntry>,array<string,array<string,mixed>>} */
-    private function correctBills(TradeOrderDocument $order, string $receipt, SalesJournalWriter $writer, int $actor, string $date, string $reason): array
+    private function correctBills(TradeOrderDocument $order, string $receipt, SalesJournalWriter $writer, int $actor, string $date, string $reason, ?string $replacement): array
     {
         $this->connection->table('supplier_bill_allocations')->useWritePdo()
             ->where('receipt_key', $receipt)->orderBy('allocation_key')->lockForUpdate()->get(['allocation_key']);
         $links = $this->connection->table('supplier_bill_draft_receipts as link')->useWritePdo()
             ->join('supplier_bill_drafts as d', 'd.bill_key', '=', 'link.bill_key')
-            ->where('link.receipt_key', $receipt)->orderBy('d.bill_key')->lockForUpdate()->get(['d.bill_key', 'd.supplier_id', 'd.warehouse_id', 'd.actor_id', 'd.state', 'd.submitted_at', 'd.submitted_by', 'd.submitted_hash', 'link.allocation_key']);
+            ->where('link.receipt_key', $receipt)->orderBy('d.bill_key')->lockForUpdate()->get(['d.bill_key', 'd.supplier_id', 'd.warehouse_id', 'd.actor_id', 'd.state', 'd.submitted_at', 'd.submitted_by', 'd.submitted_hash', 'd.approved_by', 'd.approved_at', 'link.allocation_key']);
+        if ($replacement !== null && ($links->count() !== 1 || $links->first()->state !== 'approved')) {
+            throw new DomainException('Replacement requires one approved unposted bill.');
+        }
         $journals = $detached = [];
         foreach ($links as $link) {
             $bill = $link->bill_key;
@@ -99,15 +120,28 @@ final class GoodsReceiptReversal
                 throw new DomainException('Supplier bill scope mismatch.');
             }
             $posting = $this->connection->table('supplier_bill_postings')->useWritePdo()->where('bill_key', $bill)->lockForUpdate()->first();
+            if ($posting && $replacement !== null) {
+                throw new DomainException('Posted bill allocations cannot be replaced.');
+            }
             if ($posting && $this->connection->table('journal_entries')->useWritePdo()->where('reverses_entry_id', $posting->journal_entry_id)->first(['id'])) {
                 continue;
             }
-            $shared = $this->connection->table('supplier_bill_draft_receipts')->useWritePdo()->where('bill_key', $bill)
-                ->where('receipt_key', '<>', $receipt)->first(['receipt_key']) !== null;
-            if (! $posting && $shared) {
-                $detached[$bill] = $this->detachDraft($link, $receipt, $actor);
-            }
+            $remaining = $this->connection->table('supplier_bill_draft_receipts as other')->useWritePdo()
+                ->leftJoin('goods_receipt_postings as original', 'original.receipt_key', '=', 'other.receipt_key')
+                ->where('other.bill_key', $bill)->where('other.receipt_key', '<>', $receipt)
+                ->orderBy('other.receipt_key')->first(['other.receipt_key', 'original.order_key']);
+            $shared = $remaining !== null;
             if (! $posting) {
+                if (! $shared && $link->state === 'approved' && $replacement === null) {
+                    throw new DomainException('The only receipt requires a replacement allocation.');
+                }
+                if ($shared || $replacement !== null) {
+                    $detached[$bill] = $this->detachDraft($link, $receipt, $actor, $replacement);
+                    if ($link->state === 'approved') {
+                        $detached[$bill]['review_order_key'] = $replacement !== null ? $order->orderKey : $remaining->order_key;
+                    }
+                }
+
                 continue;
             }
             $row = $this->connection->table('journal_entries')->useWritePdo()->where('id', $posting->journal_entry_id)
@@ -140,24 +174,50 @@ final class GoodsReceiptReversal
         return [$journals, $detached];
     }
 
-    /** @return array{allocation_key:string,state:string,submitted_by:?int,submitted_at:?string,submitted_hash:?string} */
-    private function detachDraft(object $link, string $receipt, int $actor): array
+    /** @return array<string,mixed> */
+    private function detachDraft(object $link, string $receipt, int $actor, ?string $replacement): array
     {
-        if (! in_array($link->state, ['draft', 'submitted'], true) || (int) $link->actor_id !== $actor
-            || ($link->state === 'submitted' && (int) $link->submitted_by !== $actor)) {
-            throw new DomainException('Only the owner can correct an unapproved shared draft.');
+        $approved = $link->state === 'approved';
+        if (! in_array($link->state, ['draft', 'submitted', 'approved'], true) || (int) $link->actor_id !== $actor
+            || ($link->state !== 'draft' && (int) $link->submitted_by !== $actor)
+            || ($approved && (empty($link->approved_at) || empty($link->approved_by) || (int) $link->approved_by === $actor
+                || empty($link->submitted_at) || ! preg_match('/\A[a-f0-9]{64}\z/', $link->submitted_hash ?? '')))) {
+            throw new DomainException('Invalid bill ownership or approval history.');
         }
         $this->gate->authorize('purchase.fulfilments.allocate_bill');
-        if ($this->connection->table('supplier_bill_payables')->useWritePdo()
-            ->where('bill_key', $link->bill_key)->lockForUpdate()->first(['bill_key'])) {
+        $payables = $this->connection->table('supplier_bill_payables')->useWritePdo()->where('bill_key', $link->bill_key);
+        $payable = (clone $payables)->lockForUpdate()->first();
+        if ($payable && ! $approved) {
             throw new DomainException('A finalized bill cannot be edited.');
         }
-        if ($link->state === 'submitted') {
+        if ($link->state !== 'draft') {
             $this->gate->authorize('purchase.fulfilments.submit_bill');
+            if ($approved) {
+                $this->gate->authorize('purchase.fulfilments.return_bill');
+                if ($replacement !== null) {
+                    $source = $this->candidates?->where('a.allocation_key', $replacement)->where('a.receipt_key', '<>', $receipt)
+                        ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('supplier_bill_draft_receipts as used')
+                            ->where(fn ($match) => $match->whereColumn('used.allocation_key', 'a.allocation_key')
+                                ->orWhere(fn ($same) => $same->where('used.bill_key', $link->bill_key)->whereColumn('used.receipt_key', 'a.receipt_key'))))
+                        ->lock('for update of a')->first(['a.receipt_key', 'a.allocation_key']);
+                    if (! $source) {
+                        throw new DomainException('Replacement allocation is unavailable.');
+                    }
+                }
+                if ($payable) {
+                    $this->gate->authorize('purchase.fulfilments.determine_bill_payable');
+                    if ((int) $payable->supplier_id !== (int) $link->supplier_id || (int) $payable->warehouse_id !== (int) $link->warehouse_id
+                        || ! hash_equals($link->submitted_hash, $payable->approved_bill_hash)
+                        || $this->connection->table('journal_entry_lines')->useWritePdo()->where('bill_key', $link->bill_key)->first(['bill_key'])
+                        || $payables->where('approved_bill_hash', $link->submitted_hash)->delete() !== 1) {
+                        throw new DomainException('Cannot invalidate this payable.');
+                    }
+                }
+            }
             if ($this->connection->table('supplier_bill_drafts')->where('bill_key', $link->bill_key)
-                ->where('state', 'submitted')->where('actor_id', $actor)->where('submitted_by', $actor)
+                ->where('state', $link->state)->where('actor_id', $actor)->where('submitted_by', $actor)
                 ->where('submitted_hash', $link->submitted_hash)
-                ->update(['state' => 'draft', 'submitted_by' => null, 'submitted_at' => null, 'submitted_hash' => null]) !== 1) {
+                ->update(['state' => 'draft', 'approved_by' => null, 'approved_at' => null, 'submitted_by' => null, 'submitted_at' => null, 'submitted_hash' => null]) !== 1) {
                 throw new RuntimeException('Bill review changed during correction.');
             }
         }
@@ -166,7 +226,15 @@ final class GoodsReceiptReversal
             throw new RuntimeException('Bill receipt link changed during correction.');
         }
 
+        if (isset($source) && ! $this->connection->table('supplier_bill_draft_receipts')->insert([
+            'bill_key' => $link->bill_key, 'receipt_key' => $source->receipt_key, 'allocation_key' => $source->allocation_key,
+        ])) {
+            throw new RuntimeException('Replacement receipt was not stored.');
+        }
+
         return ['allocation_key' => $link->allocation_key, 'state' => $link->state,
+            'approved_by' => $link->approved_by ?? null, 'approved_at' => $link->approved_at ?? null, 'prior_payable' => $payable,
+            'replacement_allocation_key' => $replacement, 'replacement_receipt_key' => $source->receipt_key ?? null,
             'submitted_by' => $link->submitted_by === null ? null : (int) $link->submitted_by,
             'submitted_at' => $link->submitted_at, 'submitted_hash' => $link->submitted_hash];
     }

@@ -242,8 +242,16 @@ class TradeOrderPresentationTest extends TestCase
         Gate::define('purchase.fulfilments.post', static fn (?User $user): bool => true);
         $this->assertStringNotContainsString('data-reverse-receipt', view('preview.trade-fulfilment-workspace', $receiptData)->render());
         Gate::define('accounting.journals.reverse', static fn (?User $user): bool => true);
+        $billKey = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+        $remainingOrder = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+        session(['receipt_status' => 'Reversed', 'receipt_review_orders' => [$billKey => $remainingOrder]]);
         $receiptHtml = view('preview.trade-fulfilment-workspace', $receiptData)->render();
+        session()->forget(['receipt_status', 'receipt_review_orders']);
+        $this->assertStringContainsString(route('trade.fulfilment-drafts.bill-review', ['kind' => 'purchase',
+            'order' => $remainingOrder, 'bill' => $billKey, 'action' => 'submit'], false), $receiptHtml);
         $this->assertStringContainsString('data-reverse-receipt hidden', $receiptHtml);
+        $this->assertStringContainsString('name="replacement_allocation_key"', $receiptHtml);
+        $this->assertStringContainsString('Resubmit the corrected draft for independent approval', $receiptHtml);
         $this->assertStringContainsString(route('purchase.receipts.reverse', [$orderKey, '__receipt__'], false), $receiptHtml);
         $this->assertStringContainsString('name="reversal_key"', $receiptHtml);
         $this->assertSame(app('router')->getRoutes()->getByName('sales.deliveries.reverse')->middleware(), app('router')->getRoutes()->getByName('purchase.receipts.reverse')->middleware());

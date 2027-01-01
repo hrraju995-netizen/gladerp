@@ -43,11 +43,11 @@ final class TradeFulfilmentDraftController
         Gate::authorize('purchase.fulfilments.post');
         Gate::authorize('accounting.journals.reverse');
         $this->keys($order, $receipt);
-        $payload = $request->validate(['reversal_key' => TradeOrderInput::keyRules(), 'reason' => ['required', 'string', 'max:1000', 'not_regex:/[[:cntrl:]]/u']]);
+        $payload = $request->validate(['reversal_key' => TradeOrderInput::keyRules(), 'replacement_allocation_key' => ['nullable', 'uuid:4'], 'reason' => ['required', 'string', 'max:1000', 'not_regex:/[[:cntrl:]]/u']]);
         try {
-            $result = app(TradeFulfilmentDraftService::class)->reverseGoodsReceipt($request, $order, $receipt, $payload['reversal_key'], $payload['reason']);
+            $result = app(TradeFulfilmentDraftService::class)->reverseGoodsReceipt($request, $order, $receipt, $payload['reversal_key'], $payload['reason'], $payload['replacement_allocation_key'] ?? null);
         } catch (DomainException|RuntimeException) {
-            $message = 'Receipt reversal not confirmed. Check shared bill pricing, draft ownership, approval status, payments, returns, stock usage and the accounting period.';
+            $message = 'Receipt reversal not confirmed. Check shared bill pricing, draft ownership, replacement allocation, approval status, payments, returns, stock usage and the accounting period.';
 
             return $request->expectsJson() ? response()->json(['message' => $message], 409)
                 : back()->withErrors(['reversal' => $message])->with('receipt_retry', ['receipt' => $receipt, 'key' => $payload['reversal_key']]);
@@ -56,8 +56,8 @@ final class TradeFulfilmentDraftController
         $drafts = $result['detached_bill_keys'];
 
         return $request->expectsJson() ? response()->json(['data' => $result], $result['replayed'] ? 200 : 201, ['Cache-Control' => 'no-store'])
-            : back()->with('receipt_status', 'Goods Receipt '.$receipt.' reversed. Stock removed.'.($ids ? ' Supplier bill correction journals #'.implode(', #', $ids) : ' No active posted bill.')
-                .($drafts ? ' Review the remaining receipts and resubmit these drafts: '.implode(', ', $drafts) : ''));
+            : back()->with('receipt_review_orders', $result['review_orders'])->with('receipt_status', 'Goods Receipt '.$receipt.' reversed. Stock removed.'.($ids ? ' Supplier bill correction journals #'.implode(', #', $ids) : ' No active posted bill.')
+                .($drafts ? ' Review the receipts, resubmit for independent approval and recalculate the payable for these drafts: '.implode(', ', $drafts) : ''));
     }
 
     public function reverseDelivery(Request $request, string $order, string $delivery): JsonResponse|RedirectResponse
