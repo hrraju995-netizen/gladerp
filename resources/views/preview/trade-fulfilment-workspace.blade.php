@@ -88,7 +88,7 @@
                     @can('accounting.journals.reverse')
                         <details data-reverse-receipt hidden>
                             <summary>Reverse Goods Receipt</summary>
-                            <p>This removes all stock from this receipt. For a shared posted bill, only this receipt’s share of goods and charges is deducted. Other posted bills belonging solely to this receipt are reversed in full. Resolve unposted shared drafts, payments and purchase returns first.</p>
+                            <p>This removes all stock from this receipt. For a shared posted bill, only this receipt’s share of goods and charges is deducted. Other posted bills belonging solely to this receipt are reversed in full. For your own shared draft, the selected receipt is removed and any pending submission returns to draft for review. Resolve approved unposted bills, payments and purchase returns first.</p>
                             <form method="post" data-action="{{ route('purchase.receipts.reverse', [$orderKey, '__receipt__'], false) }}"
                                   data-retry-receipt="{{ session('receipt_retry.receipt') }}" data-retry-key="{{ session('receipt_retry.key') }}">
                                 @csrf

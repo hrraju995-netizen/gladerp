@@ -1105,7 +1105,7 @@ final class TradeFulfilmentDraftService
         return ['allocation_key' => $allocationKey, 'replayed' => $replayed, 'remaining_by_line' => $remaining];
     }
 
-    /** @return array{journal_ids:array<string,int>,replayed:bool} */
+    /** @return array{journal_ids:array<string,int>,detached_bill_keys:list<string>,replayed:bool} */
     public function reverseGoodsReceipt(Request $request, string $orderKey, string $receiptKey, string $key, string $reason): array
     {
         $this->gate->forUser($request->user('web'))->authorize('accounting.journals.reverse');
@@ -1115,9 +1115,10 @@ final class TradeFulfilmentDraftService
 
         return $this->withLockedDocument($request, TradeOrderKind::Purchase, $orderKey, $receiptKey, 'post',
             function (TradeOrderDocument $order, TradeFulfilmentDraft $draft, int $actor) use ($request, $key, $reason): array {
-                $this->gate->forUser($request->user('web'))->authorize('accounting.journals.reverse');
+                $gate = $this->gate->forUser($request->user('web'));
+                $gate->authorize('accounting.journals.reverse');
 
-                return (new GoodsReceiptReversal($this->connection, $this->postingAuthorization, $this->finance))
+                return (new GoodsReceiptReversal($this->connection, $this->postingAuthorization, $this->finance, $gate))
                     ->post($order, $draft, $actor, $key, trim($reason));
             }, 'Goods Receipt reversal could not be confirmed.');
     }

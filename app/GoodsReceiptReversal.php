@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App;
 
 use DomainException;
+use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -14,9 +15,9 @@ final class GoodsReceiptReversal
 {
     public const STOCK = 'goods_receipt_reversal';
 
-    public function __construct(private Connection $connection, private StockPostingAuthorization $stock, private FinancialPostingAuthorization $finance) {}
+    public function __construct(private Connection $connection, private StockPostingAuthorization $stock, private FinancialPostingAuthorization $finance, private Gate $gate) {}
 
-    /** @return array{journal_ids:array<string,int>,replayed:bool} */
+    /** @return array{journal_ids:array<string,int>,detached_bill_keys:list<string>,replayed:bool} */
     public function post(TradeOrderDocument $order, TradeFulfilmentDraft $draft, int $actor, string $key, string $reason): array
     {
         if ($this->connection->transactionLevel() < 1 || $order->kind !== TradeOrderKind::Purchase
@@ -47,7 +48,9 @@ final class GoodsReceiptReversal
                 }
             }
 
-            return ['journal_ids' => $ids, 'replayed' => true];
+            $detached = json_decode($prior->detached_drafts ?? '[]', true, 512, JSON_THROW_ON_ERROR);
+
+            return ['journal_ids' => $ids, 'detached_bill_keys' => array_keys($detached), 'replayed' => true];
         }
         $date = now('Asia/Dhaka')->format('Y-m-d');
         $locks = $this->connection->table('fiscal_period_locks')->useWritePdo()
@@ -59,7 +62,7 @@ final class GoodsReceiptReversal
             throw new DomainException('Reverse purchase returns first.');
         }
         $writer = new SalesJournalWriter($this->connection);
-        $journals = $this->billJournals($order, $receipt, $writer, $actor, $date, $reason);
+        [$journals,$detached] = $this->correctBills($order, $receipt, $writer, $actor, $date, $reason);
         $now = now('UTC');
         foreach ($movements as $movement) {
             if (! $this->connection->table('stock_ledger_entries')->insert([...$movement, 'recorded_at' => $now])) {
@@ -72,23 +75,24 @@ final class GoodsReceiptReversal
         }
         if (! $this->connection->table('goods_receipt_reversals')->insert([
             'receipt_key' => $receipt, 'reversal_key' => $key, 'actor_id' => $actor, 'posting_date' => $date,
+            'detached_drafts' => json_encode($detached, JSON_THROW_ON_ERROR),
             'reversal_reason' => $reason, 'journal_ids' => json_encode($ids, JSON_THROW_ON_ERROR), 'recorded_at' => $now,
         ])) {
             throw new RuntimeException('Receipt reversal audit failed.');
         }
 
-        return ['journal_ids' => $ids, 'replayed' => false];
+        return ['journal_ids' => $ids, 'detached_bill_keys' => array_keys($detached), 'replayed' => false];
     }
 
-    /** @return array<string,PostedJournalEntry> */
-    private function billJournals(TradeOrderDocument $order, string $receipt, SalesJournalWriter $writer, int $actor, string $date, string $reason): array
+    /** @return array{array<string,PostedJournalEntry>,array<string,array<string,mixed>>} */
+    private function correctBills(TradeOrderDocument $order, string $receipt, SalesJournalWriter $writer, int $actor, string $date, string $reason): array
     {
         $this->connection->table('supplier_bill_allocations')->useWritePdo()
             ->where('receipt_key', $receipt)->orderBy('allocation_key')->lockForUpdate()->get(['allocation_key']);
         $links = $this->connection->table('supplier_bill_draft_receipts as link')->useWritePdo()
             ->join('supplier_bill_drafts as d', 'd.bill_key', '=', 'link.bill_key')
-            ->where('link.receipt_key', $receipt)->orderBy('d.bill_key')->lockForUpdate()->get(['d.bill_key', 'd.supplier_id', 'd.warehouse_id']);
-        $journals = [];
+            ->where('link.receipt_key', $receipt)->orderBy('d.bill_key')->lockForUpdate()->get(['d.bill_key', 'd.supplier_id', 'd.warehouse_id', 'd.actor_id', 'd.state', 'd.submitted_at', 'd.submitted_by', 'd.submitted_hash', 'link.allocation_key']);
+        $journals = $detached = [];
         foreach ($links as $link) {
             $bill = $link->bill_key;
             if ((int) $link->supplier_id !== $order->partyId || (int) $link->warehouse_id !== $order->warehouseId) {
@@ -101,7 +105,7 @@ final class GoodsReceiptReversal
             $shared = $this->connection->table('supplier_bill_draft_receipts')->useWritePdo()->where('bill_key', $bill)
                 ->where('receipt_key', '<>', $receipt)->first(['receipt_key']) !== null;
             if (! $posting && $shared) {
-                throw new DomainException('Resolve the unposted shared draft first.');
+                $detached[$bill] = $this->detachDraft($link, $receipt, $actor);
             }
             if (! $posting) {
                 continue;
@@ -133,7 +137,38 @@ final class GoodsReceiptReversal
                 : $journal->reverse($journal->entryId + 1, (string) Str::uuid(), $date, $actor, $reason);
         }
 
-        return $journals;
+        return [$journals, $detached];
+    }
+
+    /** @return array{allocation_key:string,state:string,submitted_by:?int,submitted_at:?string,submitted_hash:?string} */
+    private function detachDraft(object $link, string $receipt, int $actor): array
+    {
+        if (! in_array($link->state, ['draft', 'submitted'], true) || (int) $link->actor_id !== $actor
+            || ($link->state === 'submitted' && (int) $link->submitted_by !== $actor)) {
+            throw new DomainException('Only the owner can correct an unapproved shared draft.');
+        }
+        $this->gate->authorize('purchase.fulfilments.allocate_bill');
+        if ($this->connection->table('supplier_bill_payables')->useWritePdo()
+            ->where('bill_key', $link->bill_key)->lockForUpdate()->first(['bill_key'])) {
+            throw new DomainException('A finalized bill cannot be edited.');
+        }
+        if ($link->state === 'submitted') {
+            $this->gate->authorize('purchase.fulfilments.submit_bill');
+            if ($this->connection->table('supplier_bill_drafts')->where('bill_key', $link->bill_key)
+                ->where('state', 'submitted')->where('actor_id', $actor)->where('submitted_by', $actor)
+                ->where('submitted_hash', $link->submitted_hash)
+                ->update(['state' => 'draft', 'submitted_by' => null, 'submitted_at' => null, 'submitted_hash' => null]) !== 1) {
+                throw new RuntimeException('Bill review changed during correction.');
+            }
+        }
+        if ($this->connection->table('supplier_bill_draft_receipts')->where('bill_key', $link->bill_key)
+            ->where('receipt_key', $receipt)->where('allocation_key', $link->allocation_key)->delete() !== 1) {
+            throw new RuntimeException('Bill receipt link changed during correction.');
+        }
+
+        return ['allocation_key' => $link->allocation_key, 'state' => $link->state,
+            'submitted_by' => $link->submitted_by === null ? null : (int) $link->submitted_by,
+            'submitted_at' => $link->submitted_at, 'submitted_hash' => $link->submitted_hash];
     }
 
     /** @return list<array<string,mixed>> */
