@@ -56,6 +56,8 @@
                     <td>
                         @if(!empty($receiptCorrections))
                             Original bill amounts are shown above. See the Supplier Statement for receipt adjustments and current outstanding amounts.
+                        @elseif(isset($correction))
+                            <strong>{{ $payable ? 'Active payable' : 'Proposed payable' }} · {{ $correction->netSettlementBdt }} BDT</strong>
                         @elseif(($payable ?? null) !== null)
                             Payable determined: <strong>{{ $payable->payable_bdt }} BDT</strong> (matches printed invoice total {{ $payable->printed_total_bdt }} BDT; no discount, VAT/tax, AIT, freight or other charges confirmed). Ledger posting is pending chart-of-accounts mapping and posting authorization.
                         @else
@@ -66,6 +68,17 @@
             </tbody>
         </table>
     </div>
+    @isset($correction)
+        <h3>Corrected bill charges (BDT)</h3>
+        <dl>
+            <dt>Discount</dt><dd>{{ $correction->discountBdt }}</dd>
+            <dt>VAT / Tax</dt><dd>{{ $correction->vatTaxBdt }}</dd>
+            <dt>AIT</dt><dd>{{ $correction->aitSign }} · {{ $correction->aitBdt }}</dd>
+            <dt>Freight</dt><dd>{{ $correction->freightBdt }} · {{ $correction->freightTreatment }}</dd>
+            <dt>Other charges</dt><dd>{{ $correction->otherChargesBdt }}</dd>
+            <dt>Corrected printed total</dt><dd>{{ $correction->printedTotalBdt }} · {{ $correction->printedTotalBasis }}</dd>
+        </dl>
+    @endisset
     @isset($payableEvaluation)
         @if(! $payableEvaluation->isFinalized())
             <section role="alert" aria-label="Payable determination blocked">
@@ -129,7 +142,11 @@
         <form method="post" action="{{ route('trade.fulfilment-drafts.bill-review', ['kind' => 'purchase', 'order' => $order->orderKey, 'bill' => $header->bill_key, 'action' => $reviewAction], false) }}">
             @csrf
             <input type="hidden" name="review_hash" value="{{ $reviewHash }}">
-            <p>This review covers the supplier invoice reference, receipt quantities and unit prices. The final amount payable is pending determination.</p>
+            @isset($correction)
+                <p>Review the corrected charges and printed total. Independent approval activates the proposed payable. Ledger posting is separate.</p>
+            @else
+                <p>This review covers the supplier invoice reference, receipt quantities and unit prices. The final amount payable is pending determination.</p>
+            @endisset
             <button type="submit">{{ $reviewAction === 'submit' ? 'Submit reviewed bill' : 'Approve reviewed bill' }}</button>
         </form>
     @else

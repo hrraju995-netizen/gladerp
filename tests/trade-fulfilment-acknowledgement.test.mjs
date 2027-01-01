@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { editedPayable, replacementPreview, receiptReplacementOptions, isIndependentFulfilmentReviewer, matchesFulfilmentEditAcknowledgement as matches } from '../resources/js/trade-fulfilment-acknowledgement.js';
+import { draftCorrection, editedPayable, replacementPreview, receiptReplacementOptions, isIndependentFulfilmentReviewer, matchesFulfilmentEditAcknowledgement as matches } from '../resources/js/trade-fulfilment-acknowledgement.js';
 
 // Pure synthetic response checks. No browser, server, environment file, PDO or database.
 const lineKey = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -111,6 +111,21 @@ test('invalid charge edits clear the estimate without losing the current payable
         assert.doesNotMatch(view.note, /Payable change/);
     }
     assert.equal(editedPayable(before, before, { ...fields, discount_bdt: '99.99' }).amounts.at(-1)[2], '0.01');
+});
+
+test('draft charges require a matching corrected invoice and explicit freight treatment', () => {
+    const before = { bill_key: lineKey, goods_total_bdt: '100.00', charges: null };
+    const after = { goods_total_bdt: '120.00' };
+    const fields = { discount_bdt: '20', vat_tax_bdt: '7.5', freight_bdt: '1.01',
+        other_charges_bdt: '0.19', ait_sign: 'deduct', ait_bdt: '3.20' };
+    const payload = draftCorrection(before, after, fields, '108.70', 'gross_document', 'expense_or_income');
+    assert.deepEqual(payload, { ...fields, bill_key: lineKey, goods_subtotal_bdt: '120.00', printed_total_bdt: '108.70',
+        printed_total_basis: 'gross_document', freight_treatment: 'expense_or_income' });
+    assert.equal(draftCorrection(before, after, fields, '105.50', 'net_settlement', 'capitalize_inventory').printed_total_bdt, '105.50');
+    assert.throws(() => draftCorrection(before, after, fields, '108.70', 'net_settlement', 'expense_or_income'));
+    assert.throws(() => draftCorrection(before, after, fields, '105.50', 'net_settlement', 'none'));
+    assert.throws(() => draftCorrection(before, after, { ...fields, discount_bdt: '120' }, '105.50', 'net_settlement', 'expense_or_income'));
+    assert.equal(draftCorrection(before, after, { ...fields, freight_bdt: '0' }, '104.49', 'net_settlement', '').freight_treatment, 'none');
 });
 
 const original = (kind = 'purchase') => ({

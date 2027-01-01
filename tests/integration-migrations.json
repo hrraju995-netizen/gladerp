@@ -50,5 +50,6 @@
     "2026_12_27_000000_add_erp_profile_fields_to_customers_table.php": "3003c02681888073aadad21de0bb3a80b16e804b830539073ae1bb795e269424",
     "2026_12_31_232707_create_purchase_return_reversals_table.php": "e02b1a794968e061dd9b010829e2d89e4997cd41e795b08d1d7662a5ebd038a9",
     "2026_12_31_234139_create_goods_receipt_reversals_table.php": "096ec64e21ecb3b0405dc1165325a2b04c82051561ee4b90c8c4c344a7423860",
-    "2027_01_01_000827_add_detached_drafts_to_goods_receipt_reversals_table.php": "aae507728f723fa0c66a28bc6755b88f1dff94780752b3b3578d6f57283853f5"
+    "2027_01_01_000827_add_detached_drafts_to_goods_receipt_reversals_table.php": "aae507728f723fa0c66a28bc6755b88f1dff94780752b3b3578d6f57283853f5",
+    "2027_01_01_175940_add_correction_charges_to_supplier_bill_drafts_table.php": "49321cab05793c41dba923a9b657fdfae317df5cd4c8e7eaefa5e45b3e6f20a4"
 }

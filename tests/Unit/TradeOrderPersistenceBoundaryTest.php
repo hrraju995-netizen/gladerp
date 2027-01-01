@@ -172,6 +172,58 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
         }
     }
 
+    public function test_corrected_charges_are_bound_to_review_and_activated_only_on_independent_approval(): void
+    {
+        $fields = ['bill_key' => self::BILL, 'goods_subtotal_bdt' => '9007199254740993.01', 'discount_bdt' => '10.00',
+            'vat_tax_bdt' => '5.00', 'ait_sign' => 'deduct', 'ait_bdt' => '2.00', 'freight_bdt' => '4.00',
+            'freight_treatment' => 'expense_or_income', 'other_charges_bdt' => '1.00', 'printed_total_basis' => 'gross_document',
+            'printed_total_bdt' => '9007199254740993.01'];
+        foreach (['swap_save', 'swap_changed'] as $case) {
+            [$service, $request, $trace] = $this->fulfilmentFixture(TradeOrderKind::Purchase, 'receipt_undo_shared_draft_review_'.$case);
+            try {
+                $service->reverseGoodsReceipt($request, self::ORDER, self::LINE, self::SECOND_LINE, 'Incorrect receipt', self::ORDER, $fields);
+                $this->assertSame('swap_save', $case);
+                $stored = $trace->reset[6];
+                $this->assertSame($trace->draftAudit[self::BILL]['correction']['charges'], json_decode($stored, true));
+                $this->assertContains('purchase.bills.determine_charges', $trace->abilities);
+                $this->assertStringNotContainsString('insert into "supplier_bill_payables"', implode(' ', $trace->writes));
+            } catch (RuntimeException $e) {
+                $this->assertSame('swap_changed', $case, $trace->failure ?? $e->getMessage());
+                $this->assertSame(['threw'], $trace->transactions);
+            }
+        }
+        foreach (['preview', 'submit', 'changed', 'approve', 'failed'] as $case) {
+            $action = in_array($case, ['preview', 'submit'], true) ? 'submit' : 'approve';
+            $mode = $action === 'submit' ? 'bill_lookup_found' : 'bill_lookup_independent';
+            [$service, $request, $trace] = $this->fulfilmentFixture(TradeOrderKind::Purchase, $mode, activation: in_array($case, ['approve', 'failed'], true));
+            $trace->failActivation = $case === 'failed';
+            $trace->correction = $case === 'changed' ? str_replace('"deduct"', '"add"', $stored) : $stored;
+            if ($case === 'changed') {
+                $trace->correction = str_replace('"printed_total_bdt":"9007199254740993.01"', '"printed_total_bdt":"9007199254740995.01"', $trace->correction);
+            }
+            $trace->submittedHash = $hash ?? null;
+            try {
+                $result = $service->reviewSupplierBill($request, self::ORDER, self::BILL, $action, $hash ?? null);
+                $this->assertNotSame('failed', $case);
+                $this->assertSame($case === 'changed' ? 409 : 200, $result['status']);
+                $this->assertCount(match ($case) {
+                    'approve' => 2, 'submit' => 1, default => 0
+                }, $trace->writes);
+                if ($case === 'preview') {
+                    $hash = $result['hash'];
+                }
+                if ($case === 'approve') {
+                    $this->assertContains($hash, $trace->activated);
+                    $this->assertContains('9007199254740991.01', $trace->activated);
+                    $this->assertSame('9007199254740991.01', $result['corrected_payable']);
+                }
+            } catch (RuntimeException $e) {
+                $this->assertSame('failed', $case, $trace->failure ?? $e->getMessage());
+                $this->assertSame(['threw'], $trace->transactions);
+            }
+        }
+    }
+
     public function test_bill_submission_requires_the_reviewed_contents_and_an_independent_approver(): void
     {
         [$previewService, $previewRequest, $previewTrace] = $this->fulfilmentFixture(TradeOrderKind::Purchase, 'bill_lookup_found');
@@ -1584,7 +1636,7 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
      * @param  array{creator: int, editor: int, submitter: int}|null  $reviewActors
      * @return array{TradeFulfilmentDraftService, Request, \stdClass}
      */
-    private function fulfilmentFixture(TradeOrderKind $kind, string $mode, ?array $reviewActors = null): array
+    private function fulfilmentFixture(TradeOrderKind $kind, string $mode, ?array $reviewActors = null, bool $activation = false): array
     {
         $loading = str_starts_with($mode, 'load_');
         $editing = str_starts_with($mode, 'edit_');
@@ -1796,7 +1848,7 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
                     $this->assertSame([self::BILL, $owner, 5, 2], $bindings);
 
                     return $mode === 'bill_lookup_absent' ? [] : [(object) ['bill_key' => self::BILL,
-                        'submitted_hash' => $trace->submittedHash ?? null, 'recorded_at' => '2026-01-01 12:00:00+06']];
+                        'submitted_hash' => $trace->submittedHash ?? null, 'correction_charges' => $trace->correction ?? null, 'recorded_at' => '2026-01-01 12:00:00+06']];
                 }
                 if (str_contains($sql, 'join "supplier_bill_draft_receipts"')) {
                     $this->assertSame([$owner, 'purchase', 'approved', 5, 2, self::BILL], $bindings);
@@ -2016,7 +2068,7 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
                     $this->assertStringContainsString('unit_price_bdt', $sql);
                     $this->assertContains(self::LINE, $bindings);
 
-                    return $case === 'shared_draft_review_swap' ? [(object) ['receipt_key' => self::SECOND_RECEIPT, 'allocation_key' => self::ORDER]] : [];
+                    return str_starts_with($case, 'shared_draft_review_swap') ? [(object) ['receipt_key' => self::SECOND_RECEIPT, 'allocation_key' => self::ORDER]] : [];
                 }
                 if (str_contains($sql, 'from "journal_entry_lines"') && str_starts_with($case, 'shared_draft_review_')) {
                     return $case === 'shared_draft_review_journal' ? [(object) ['bill_key' => self::BILL]] : [];
@@ -2049,6 +2101,9 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
                     $this->assertContains('supplier_receipt_adjustment', $bindings);
 
                     return $case === 'shared_last' ? [(object) ['bill_key' => self::BILL, 'debited' => '100.00']] : [];
+                }
+                if (str_contains($sql, 'from "supplier_bill_draft_receipts" as "a"')) {
+                    return [(object) ['amount_bdt' => $case === 'shared_draft_review_swap_save' ? '9007199254740993.01' : '100.00']];
                 }
                 if (str_contains($sql, 'from "supplier_bill_draft_receipts" as "link"')) {
                     $approved = str_starts_with($case, 'shared_draft_review_');
@@ -2310,6 +2365,11 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
 
                 return $mode !== 'receipt_undo_journal_failure';
             }
+            if ($mode === 'bill_lookup_independent' && str_contains($sql, 'insert into "supplier_bill_payables"')) {
+                $trace->activated = $bindings;
+
+                return ! $trace->failActivation;
+            }
             if ($mode === 'receipt_undo_shared_draft_review_swap' && str_contains($sql, 'insert into "supplier_bill_draft_receipts"')) {
                 $trace->replacement = $bindings;
             }
@@ -2380,13 +2440,14 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
         });
         $gate = $this->createMock(Gate::class);
         $request = $this->request(true);
-        $gateChecks = str_starts_with($mode, 'delivery_balance_') || str_starts_with($mode, 'receipt_undo_') ? 4 : 2;
+        $gateChecks = str_starts_with($mode, 'delivery_balance_') || str_starts_with($mode, 'receipt_undo_') ? 4 : ($activation ? 3 : 2);
         if ($stockComparison) {
             $gate->expects($this->once())->method('allows')->with('stock.balances.view')
                 ->willReturn($mode !== 'delivery_balance_pin_stock_denied');
         }
         $gate->expects($this->exactly($gateChecks))->method('forUser')->with($request->user('web'))->willReturnSelf();
         $draftChecks = match ($mode) {
+            'receipt_undo_shared_draft_review_swap_save', 'receipt_undo_shared_draft_review_swap_changed' => 4,
             'receipt_undo_shared_draft_review_reset', 'receipt_undo_shared_draft_review_swap', 'receipt_undo_shared_draft_review_unavailable', 'receipt_undo_shared_draft_review_forbidden' => 3,
             'receipt_undo_shared_draft_review_priced', 'receipt_undo_shared_draft_review_mismatch', 'receipt_undo_shared_draft_review_journal' => 4,
             'receipt_undo_shared_draft_submitted' => 2,

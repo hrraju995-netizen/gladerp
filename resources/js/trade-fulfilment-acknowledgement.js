@@ -71,7 +71,20 @@ export function editedPayable(before, after, fields) {
     const original = paisa(before.charges?.payable_bdt);
     const note = original === null ? 'Current payable not yet determined. Only the revised estimate is available.'
         : `Payable change (BDT) ${net > original ? '+' : ''}${bdt(net - original)}.`;
-    return { amounts: comparisonRows(before, after, revised), note };
+    return { amounts: comparisonRows(before, after, revised), note, payable: revised.payable_bdt };
+}
+
+export function draftCorrection(before, after, fields, printed, basis, treatment) {
+    const { payable, note } = editedPayable(before, after, fields);
+    if (!payable) throw new Error(note);
+    if (paisa(fields.freight_bdt) === 0n) treatment = 'none';
+    else if (!['expense_or_income', 'capitalize_inventory'].includes(treatment)) throw new Error('Select a freight treatment.');
+    const expected = paisa(payable) + (basis === 'gross_document' && fields.ait_sign === 'deduct' ? paisa(fields.ait_bdt) : 0n);
+    if (!['gross_document', 'net_settlement'].includes(basis) || paisa(printed) !== expected) {
+        throw new Error(`Check the corrected invoice. The selected basis requires BDT ${bdt(expected)}.`);
+    }
+    return { bill_key: before.bill_key, goods_subtotal_bdt: after.goods_total_bdt, ...fields,
+        freight_treatment: treatment, printed_total_bdt: printed, printed_total_basis: basis };
 }
 
 function payableComparison(before, after, change) {

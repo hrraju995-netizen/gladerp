@@ -117,7 +117,7 @@
                                             <p><strong data-preview-totals></strong></p>
                                             <fieldset data-charge-editor>
                                                 <legend>Adjust replacement charges (BDT)</legend>
-                                                <p>Enter amounts, including 0 for any charge that does not apply. Edits are for this estimate only. Confirm actual charges after approval.</p>
+                                                <p>Enter amounts, including 0 for any charge that does not apply. Only charges marked for saving will be included in the corrected draft.</p>
                                                 <div class="toolbar">
                                                     @foreach(['discount_bdt' => 'Discount', 'vat_tax_bdt' => 'VAT / Tax', 'freight_bdt' => 'Freight', 'other_charges_bdt' => 'Other charges'] as $field => $label)
                                                         <label>{{ $label }}
@@ -143,6 +143,24 @@
                                                 </table>
                                             </div>
                                             <p data-preview-note></p>
+                                            @can('purchase.bills.determine_charges')
+                                                <label><input type="checkbox" data-save-correction autocomplete="off"> Save these charges to the Supplier Bill draft</label>
+                                                <fieldset data-correction-confirm hidden disabled>
+                                                    <legend>Check the corrected supplier invoice</legend>
+                                                    <label>Printed total (BDT) <input data-printed-total inputmode="decimal" autocomplete="off" required></label>
+                                                    <label>Printed total basis
+                                                        <select data-total-basis><option value="net_settlement">Net payable</option><option value="gross_document">Gross before AIT deduction</option></select>
+                                                    </label>
+                                                    <label>Freight treatment
+                                                        <select data-freight-treatment><option value="">Select if freight applies</option><option value="expense_or_income">Expense</option><option value="capitalize_inventory">Capitalize inventory</option></select>
+                                                    </label>
+                                                    <p>Independent approval activates the new payable. No ledger entry is posted here.</p>
+                                                    <p role="alert" data-correction-error></p>
+                                                </fieldset>
+                                                <div data-correction-inputs hidden></div>
+                                            @else
+                                                <p>Preview only. Saving charges requires permission to determine supplier bill charges.</p>
+                                            @endcan
                                             <p>Totals include the other receipts on this bill. This preview does not change stock or post a bill.</p>
                                         </section>
                                     </div>

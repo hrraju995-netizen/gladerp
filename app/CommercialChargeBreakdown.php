@@ -32,6 +32,37 @@ final readonly class CommercialChargeBreakdown
         public string $printedTotalBasis,
     ) {}
 
+    /** @param array<string,string> $fields */
+    public static function correctedSupplierBill(array $fields): self
+    {
+        return self::evaluate('supplier_bill', $fields['goods_subtotal_bdt'], $fields['discount_bdt'], $fields['vat_tax_bdt'],
+            $fields['ait_sign'], $fields['ait_bdt'], $fields['freight_bdt'], $fields['other_charges_bdt'],
+            $fields['printed_total_bdt'], $fields['printed_total_basis'], $fields['freight_treatment']);
+    }
+
+    /** @return array<string,string|bool> */
+    public function supplierPayableFields(): array
+    {
+        return [
+            'goods_subtotal_bdt' => $this->goodsSubtotalBdt,
+            'printed_total_bdt' => $this->printedTotalBdt,
+            'payable_bdt' => $this->netSettlementBdt,
+            'no_discount_confirmed' => $this->discountBdt === '0.00',
+            'no_vat_tax_confirmed' => $this->vatTaxBdt === '0.00',
+            'no_ait_confirmed' => $this->aitSign === 'none',
+            'no_freight_confirmed' => $this->freightTreatment === 'none',
+            'no_other_charges_confirmed' => $this->otherChargesBdt === '0.00',
+            'discount_bdt' => $this->discountBdt,
+            'vat_tax_bdt' => $this->vatTaxBdt,
+            'ait_sign' => $this->aitSign,
+            'ait_bdt' => $this->aitBdt,
+            'freight_bdt' => $this->freightBdt,
+            'freight_treatment' => $this->freightTreatment,
+            'other_charges_bdt' => $this->otherChargesBdt,
+            'printed_total_basis' => $this->printedTotalBasis,
+        ];
+    }
+
     /** Project the settlement with the same fixed charges, without verifying a new printed invoice. */
     public function projectedSettlement(string $revisedGoodsBdt): ?string
     {

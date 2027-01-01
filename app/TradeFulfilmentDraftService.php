@@ -696,7 +696,7 @@ final class TradeFulfilmentDraftService
         $header = $this->connection->table('supplier_bill_drafts')->useWritePdo()
             ->where('bill_key', $billKey)->where('actor_id', $actor)->where('supplier_id', $order->partyId)
             ->where('warehouse_id', $order->warehouseId)->first(['bill_key', 'recorded_at', 'state', 'actor_id',
-                'submitted_by', 'submitted_at', 'submitted_hash', 'approved_by', 'approved_at']);
+                'submitted_by', 'submitted_at', 'submitted_hash', 'approved_by', 'approved_at', 'correction_charges']);
         if ($header === null) {
             return [];
         }
@@ -737,6 +737,13 @@ final class TradeFulfilmentDraftService
         $invoice = $this->connection->table('supplier_invoice_references')->useWritePdo()
             ->where('bill_key', $billKey)->where('supplier_id', $order->partyId)->first(['invoice_number', 'invoice_date']);
         $amounts = $this->formatBillAmounts($rows);
+        $correction = null;
+        if (isset($header->correction_charges)) {
+            $correction = CommercialChargeBreakdown::correctedSupplierBill(json_decode($header->correction_charges, true, 512, JSON_THROW_ON_ERROR));
+            if ($correction->goodsSubtotalBdt !== $amounts['goods_subtotal_bdt']) {
+                throw new DomainException('Corrected charges no longer match the bill.');
+            }
+        }
         $payable = null;
         if (($header->state ?? null) === 'approved') {
             $payable = $this->connection->table('supplier_bill_payables')->useWritePdo()
@@ -745,7 +752,11 @@ final class TradeFulfilmentDraftService
                     'goods_subtotal_bdt', 'printed_total_bdt', 'payable_bdt', 'determined_by', 'determined_at',
                     'approved_bill_hash', 'no_discount_confirmed', 'no_vat_tax_confirmed', 'no_ait_confirmed',
                     'no_freight_confirmed', 'no_other_charges_confirmed',
+                    'discount_bdt', 'vat_tax_bdt', 'ait_sign', 'ait_bdt', 'freight_bdt', 'freight_treatment', 'other_charges_bdt', 'printed_total_basis',
                 ]);
+            if ($correction && ! $payable) {
+                throw new DomainException('Approved correction has no payable.');
+            }
             if ($payable !== null) {
                 if ($invoice === null || $amounts['goods_subtotal_bdt'] === null || ! is_string($header->submitted_hash ?? null)) {
                     throw new DomainException('Approved supplier bill is incomplete for stored payable.');
@@ -757,16 +768,25 @@ final class TradeFulfilmentDraftService
                     $invoice,
                     $rows->all(),
                     $items->all(),
-                    $amounts['goods_subtotal_bdt'],
+                    $amounts['goods_subtotal_bdt'], $correction,
                 );
-                if (! $this->matchesPayableRecord($payable, $expectedHash, $amounts['goods_subtotal_bdt'])) {
+                if ($correction) {
+                    if (! hash_equals($expectedHash, $header->submitted_hash) || ! hash_equals($expectedHash, $payable->approved_bill_hash)) {
+                        throw new DomainException('Corrected bill approval mismatch.');
+                    }
+                    foreach ($correction->supplierPayableFields() as $field => $value) {
+                        if ($payable->{$field} !== $value) {
+                            throw new DomainException('Corrected payable mismatch.');
+                        }
+                    }
+                } elseif (! $this->matchesPayableRecord($payable, $expectedHash, $amounts['goods_subtotal_bdt'])) {
                     throw new DomainException('Stored supplier bill payable does not match the approved bill.');
                 }
             }
         }
 
         return ['header' => $header, 'invoice' => $invoice, 'rows' => $rows, 'items' => $items, 'order' => $order,
-            'payable' => $payable, 'receiptCorrections' => $receiptCorrections, ...$amounts];
+            'payable' => $payable, 'correction' => $correction, 'receiptCorrections' => $receiptCorrections, ...$amounts];
     }
 
     public function reviewSupplierBill(Request $request, string $orderKey, string $billKey, string $action, ?string $expectedHash = null): array
@@ -776,7 +796,7 @@ final class TradeFulfilmentDraftService
         }
 
         return $this->withLockedOrder($request, TradeOrderKind::Purchase, $orderKey, $action.'_bill',
-            function (TradeOrderDocument $order, int $actor) use ($billKey, $action, $expectedHash): array {
+            function (TradeOrderDocument $order, int $actor) use ($request, $billKey, $action, $expectedHash): array {
                 $headers = $this->connection->table('supplier_bill_drafts')->useWritePdo()->where('bill_key', $billKey)
                     ->where('supplier_id', $order->partyId)->where('warehouse_id', $order->warehouseId);
                 if ($action === 'submit') {
@@ -805,7 +825,7 @@ final class TradeFulfilmentDraftService
                     $saved['invoice'],
                     $saved['rows']->all(),
                     $saved['items']->all(),
-                    $saved['goods_subtotal_bdt'],
+                    $saved['goods_subtotal_bdt'], $saved['correction'],
                 );
                 if (($action === 'approve' && ! hash_equals($saved['header']->submitted_hash, $hash))
                     || ($expectedHash !== null && ! hash_equals($hash, $expectedHash))) {
@@ -819,11 +839,24 @@ final class TradeFulfilmentDraftService
                 if ($action === 'submit') {
                     $changes['submitted_hash'] = $hash;
                 }
+                if ($action === 'approve' && $saved['correction']) {
+                    $this->gate->forUser($request->user('web'))->authorize('purchase.fulfilments.determine_bill_payable');
+                }
                 if ($headers->where('state', $requiredState)->update($changes) !== 1) {
                     throw new RuntimeException('Supplier bill review changed.');
                 }
 
-                return ['status' => 200, 'state' => $state];
+                if ($action === 'approve' && $saved['correction']) {
+                    if (! $this->connection->table('supplier_bill_payables')->insert([
+                        'bill_key' => $billKey, 'supplier_id' => $order->partyId, 'warehouse_id' => $order->warehouseId,
+                        'determined_by' => $actor, 'approved_bill_hash' => $hash,
+                        ...$saved['correction']->supplierPayableFields(), 'determined_at' => now('UTC'),
+                    ])) {
+                        throw new RuntimeException('Could not activate the corrected payable.');
+                    }
+                }
+
+                return ['status' => 200, 'state' => $state, 'corrected_payable' => $saved['correction']?->netSettlementBdt];
             }, 'Supplier bill review is unavailable.', $billKey);
     }
 
@@ -832,10 +865,11 @@ final class TradeFulfilmentDraftService
      * @param  list<object>  $items
      */
     private function approvedBillHash(string $billKey, int $warehouseId, int $supplierId, object $invoice,
-        array $rows, array $items, string $goodsSubtotalBdt): string
+        array $rows, array $items, string $goodsSubtotalBdt, ?CommercialChargeBreakdown $correction = null): string
     {
         return hash('sha256', json_encode([
             $billKey, $warehouseId, $supplierId, $invoice, $rows, $items, $goodsSubtotalBdt,
+            ...($correction ? [$correction->snapshot()] : []),
         ], JSON_THROW_ON_ERROR));
     }
 
@@ -1234,7 +1268,7 @@ final class TradeFulfilmentDraftService
     }
 
     /** @return array{journal_ids:array<string,int>,detached_bill_keys:list<string>,review_orders:array<string,string>,replayed:bool} */
-    public function reverseGoodsReceipt(Request $request, string $orderKey, string $receiptKey, string $key, string $reason, ?string $replacement = null): array
+    public function reverseGoodsReceipt(Request $request, string $orderKey, string $receiptKey, string $key, string $reason, ?string $replacement = null, ?array $charges = null): array
     {
         $this->gate->forUser($request->user('web'))->authorize('accounting.journals.reverse');
         if (! $this->postingAuthorization || ! $this->finance || ! preg_match(SupplierPaymentDocument::UUID_V4_PATTERN, $key)) {
@@ -1242,14 +1276,29 @@ final class TradeFulfilmentDraftService
         }
 
         return $this->withLockedDocument($request, TradeOrderKind::Purchase, $orderKey, $receiptKey, 'post',
-            function (TradeOrderDocument $order, TradeFulfilmentDraft $draft, int $actor) use ($request, $key, $reason, $replacement): array {
+            function (TradeOrderDocument $order, TradeFulfilmentDraft $draft, int $actor) use ($request, $key, $reason, $replacement, $charges): array {
                 $gate = $this->gate->forUser($request->user('web'));
                 $gate->authorize('accounting.journals.reverse');
 
                 $candidates = fn (string $bill): Builder => $this->replacementAllocations($order, $actor, $draft->request->requestKey, $bill);
 
-                return (new GoodsReceiptReversal($this->connection, $this->postingAuthorization, $this->finance, $gate, $candidates))
+                $correction = null;
+                if ($charges !== null) {
+                    $gate->authorize('purchase.bills.determine_charges');
+                    $correction = ['bill_key' => $charges['bill_key'], 'charges' => CommercialChargeBreakdown::correctedSupplierBill($charges)->snapshot()];
+                }
+                $result = (new GoodsReceiptReversal($this->connection, $this->postingAuthorization, $this->finance, $gate, $candidates, $correction))
                     ->post($order, $draft, $actor, $key, trim($reason), $replacement);
+                if ($correction && ! $result['replayed']) {
+                    $amounts = $this->connection->table('supplier_bill_draft_receipts as a')->useWritePdo()
+                        ->where('a.bill_key', $correction['bill_key'])->selectSub($this->allocationAmountQuery(), 'amount_bdt')->get();
+                    $total = SupplierBillPayable::subtotalFromUnroundedAmounts($amounts->pluck('amount_bdt'));
+                    if ($total['goods_subtotal_bdt'] !== $correction['charges']['goods_subtotal_bdt']) {
+                        throw new DomainException('Corrected bill subtotal changed. Refresh the preview.');
+                    }
+                }
+
+                return $result;
             }, 'Goods Receipt reversal could not be confirmed.');
     }
 

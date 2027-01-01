@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\CommercialChargeBreakdown;
 use App\Http\TradeFulfilmentDraftController;
 use App\Models\User;
 use App\SupplierBillPayable;
@@ -126,6 +127,13 @@ class TradeOrderPresentationTest extends TestCase
             'payable' => null,
         ];
 
+        $charges = CommercialChargeBreakdown::evaluate('supplier_bill', '1000.00', '10', '4', 'deduct', '2', '0', '0', '992');
+        $proposed = view('preview.saved-supplier-bill-draft', [...$base, 'correction' => $charges,
+            'header' => (object) [...(array) $base['header'], 'state' => 'submitted', 'approved_by' => null]])->render();
+        $this->assertStringContainsString('Proposed payable · 992.00 BDT', $proposed);
+        $active = view('preview.saved-supplier-bill-draft', [...$base, 'correction' => $charges, 'payable' => (object) $charges->supplierPayableFields()])->render();
+        $this->assertStringContainsString('Active payable · 992.00 BDT', $active);
+        $this->assertStringNotContainsString('no discount, VAT/tax', $active);
         $previouslyApprovedHtml = view('preview.saved-supplier-bill-draft', $base)->render();
         $this->assertStringContainsString('Payable not yet determined.', $previouslyApprovedHtml);
         $this->assertStringNotContainsString('Payable determined:', $previouslyApprovedHtml);
@@ -247,6 +255,8 @@ class TradeOrderPresentationTest extends TestCase
             Gate::define('purchase.fulfilments.'.$ability, static fn (?User $user): bool => true);
         }
         $billKey = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+        $this->assertStringNotContainsString('data-save-correction', view('preview.trade-fulfilment-workspace', $receiptData)->render());
+        Gate::define('purchase.bills.determine_charges', static fn (?User $user): bool => true);
         $remainingOrder = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
         session(['receipt_status' => 'Reversed', 'receipt_review_orders' => [$billKey => $remainingOrder]]);
         $receiptHtml = view('preview.trade-fulfilment-workspace', $receiptData)->render();
@@ -263,6 +273,8 @@ class TradeOrderPresentationTest extends TestCase
         $this->assertStringContainsString('data-preview-settlement hidden', $receiptHtml);
         $this->assertStringContainsString('After replacement (estimate)', $receiptHtml);
         $this->assertStringContainsString('data-preview-amounts', $receiptHtml);
+        $this->assertStringContainsString('data-save-correction', $receiptHtml);
+        $this->assertStringContainsString('data-printed-total', $receiptHtml);
         $this->assertStringContainsString('type="button" data-reset-charges', $receiptHtml);
         foreach (['discount_bdt', 'vat_tax_bdt', 'freight_bdt', 'other_charges_bdt', 'ait_sign', 'ait_bdt'] as $field) {
             $this->assertStringContainsString('data-charge="'.$field.'"', $receiptHtml);

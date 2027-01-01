@@ -16,7 +16,7 @@ final class GoodsReceiptReversal
 {
     public const STOCK = 'goods_receipt_reversal';
 
-    public function __construct(private Connection $connection, private StockPostingAuthorization $stock, private FinancialPostingAuthorization $finance, private Gate $gate, private Closure $candidates) {}
+    public function __construct(private Connection $connection, private StockPostingAuthorization $stock, private FinancialPostingAuthorization $finance, private Gate $gate, private Closure $candidates, private ?array $correction = null) {}
 
     /** @return array{journal_ids:array<string,int>,detached_bill_keys:list<string>,review_orders:array<string,string>,replayed:bool} */
     public function post(TradeOrderDocument $order, TradeFulfilmentDraft $draft, int $actor, string $key, string $reason, ?string $replacement = null): array
@@ -51,7 +51,16 @@ final class GoodsReceiptReversal
 
             $detached = json_decode($prior->detached_drafts ?? '[]', true, 512, JSON_THROW_ON_ERROR);
 
-            if ((array_values($detached)[0]['replacement_allocation_key'] ?? null) !== $replacement) {
+            $previous = array_values($detached)[0] ?? [];
+            $saved = $previous['correction'] ?? null;
+            $requested = $this->correction;
+            if ($saved !== null && $requested !== null) {
+                ksort($saved['charges']);
+                ksort($requested['charges']);
+                ksort($saved);
+                ksort($requested);
+            }
+            if (($previous['replacement_allocation_key'] ?? null) !== $replacement || $saved !== $requested) {
                 throw new DomainException('Conflicting replacement allocation.');
             }
 
@@ -109,9 +118,12 @@ final class GoodsReceiptReversal
             ->where('receipt_key', $receipt)->orderBy('allocation_key')->lockForUpdate()->get(['allocation_key']);
         $links = $this->connection->table('supplier_bill_draft_receipts as link')->useWritePdo()
             ->join('supplier_bill_drafts as d', 'd.bill_key', '=', 'link.bill_key')
-            ->where('link.receipt_key', $receipt)->orderBy('d.bill_key')->lockForUpdate()->get(['d.bill_key', 'd.supplier_id', 'd.warehouse_id', 'd.actor_id', 'd.state', 'd.submitted_at', 'd.submitted_by', 'd.submitted_hash', 'd.approved_by', 'd.approved_at', 'link.allocation_key']);
+            ->where('link.receipt_key', $receipt)->orderBy('d.bill_key')->lockForUpdate()->get(['d.bill_key', 'd.supplier_id', 'd.warehouse_id', 'd.actor_id', 'd.state', 'd.submitted_at', 'd.submitted_by', 'd.submitted_hash', 'd.approved_by', 'd.approved_at', 'd.correction_charges', 'link.allocation_key']);
         if ($replacement !== null && ($links->count() !== 1 || $links->first()->state !== 'approved')) {
             throw new DomainException('Replacement requires one approved unposted bill.');
+        }
+        if ($this->correction !== null && ($replacement === null || $links->first()->bill_key !== $this->correction['bill_key'])) {
+            throw new DomainException('Charge correction requires the selected bill and replacement.');
         }
         $journals = $detached = [];
         foreach ($links as $link) {
@@ -132,6 +144,9 @@ final class GoodsReceiptReversal
                 ->orderBy('other.receipt_key')->first(['other.receipt_key', 'original.order_key']);
             $shared = $remaining !== null;
             if (! $posting) {
+                if ($link->state !== 'approved' && isset($link->correction_charges)) {
+                    throw new DomainException('Complete the pending charge review before another reversal.');
+                }
                 if (! $shared && $link->state === 'approved' && $replacement === null) {
                     throw new DomainException('The only receipt requires a replacement allocation.');
                 }
@@ -214,7 +229,8 @@ final class GoodsReceiptReversal
             if ($this->connection->table('supplier_bill_drafts')->where('bill_key', $link->bill_key)
                 ->where('state', $link->state)->where('actor_id', $actor)->where('submitted_by', $actor)
                 ->where('submitted_hash', $link->submitted_hash)
-                ->update(['state' => 'draft', 'approved_by' => null, 'approved_at' => null, 'submitted_by' => null, 'submitted_at' => null, 'submitted_hash' => null]) !== 1) {
+                ->update(['state' => 'draft', 'approved_by' => null, 'approved_at' => null, 'submitted_by' => null, 'submitted_at' => null, 'submitted_hash' => null,
+                    'correction_charges' => $this->correction === null ? null : json_encode($this->correction['charges'], JSON_THROW_ON_ERROR)]) !== 1) {
                 throw new RuntimeException('Bill review changed during correction.');
             }
         }
@@ -231,6 +247,7 @@ final class GoodsReceiptReversal
 
         return ['allocation_key' => $link->allocation_key, 'state' => $link->state,
             'approved_by' => $link->approved_by ?? null, 'approved_at' => $link->approved_at ?? null, 'prior_payable' => $payable,
+            'correction' => $this->correction, 'prior_correction_charges' => $link->correction_charges ?? null,
             'replacement_allocation_key' => $replacement, 'replacement_receipt_key' => $source->receipt_key ?? null,
             'submitted_by' => $link->submitted_by === null ? null : (int) $link->submitted_by,
             'submitted_at' => $link->submitted_at, 'submitted_hash' => $link->submitted_hash];

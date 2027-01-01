@@ -57,11 +57,22 @@ final class TradeFulfilmentDraftController
         Gate::authorize('purchase.fulfilments.post');
         Gate::authorize('accounting.journals.reverse');
         $this->keys($order, $receipt);
-        $payload = $request->validate(['reversal_key' => TradeOrderInput::keyRules(), 'replacement_allocation_key' => ['nullable', 'uuid:4'], 'reason' => ['required', 'string', 'max:1000', 'not_regex:/[[:cntrl:]]/u']]);
+        $money = ['required_with:correction', 'string', 'regex:/\A(?:0|[1-9][0-9]{0,33})(?:\.[0-9]{1,2})?\z/'];
+        $payload = $request->validate([
+            'reversal_key' => TradeOrderInput::keyRules(), 'replacement_allocation_key' => ['required_with:correction', 'nullable', 'uuid:4'],
+            'reason' => ['required', 'string', 'max:1000', 'not_regex:/[[:cntrl:]]/u'],
+            'correction' => ['sometimes', 'required', 'array:bill_key,goods_subtotal_bdt,discount_bdt,vat_tax_bdt,ait_sign,ait_bdt,freight_bdt,freight_treatment,other_charges_bdt,printed_total_bdt,printed_total_basis'],
+            'correction.bill_key' => ['required_with:correction', 'uuid:4'],
+            'correction.goods_subtotal_bdt' => $money, 'correction.discount_bdt' => $money, 'correction.vat_tax_bdt' => $money,
+            'correction.ait_bdt' => $money, 'correction.freight_bdt' => $money, 'correction.other_charges_bdt' => $money,
+            'correction.printed_total_bdt' => $money, 'correction.ait_sign' => ['required_with:correction', 'in:none,add,deduct'],
+            'correction.freight_treatment' => ['required_with:correction', 'in:none,expense_or_income,capitalize_inventory'],
+            'correction.printed_total_basis' => ['required_with:correction', 'in:gross_document,net_settlement'],
+        ]);
         try {
-            $result = app(TradeFulfilmentDraftService::class)->reverseGoodsReceipt($request, $order, $receipt, $payload['reversal_key'], $payload['reason'], $payload['replacement_allocation_key'] ?? null);
+            $result = app(TradeFulfilmentDraftService::class)->reverseGoodsReceipt($request, $order, $receipt, $payload['reversal_key'], $payload['reason'], $payload['replacement_allocation_key'] ?? null, $payload['correction'] ?? null);
         } catch (DomainException|RuntimeException) {
-            $message = 'Receipt reversal not confirmed. Check shared bill pricing, draft ownership, replacement allocation, approval status, payments, returns, stock usage and the accounting period.';
+            $message = 'Receipt reversal not confirmed. Check charges, corrected invoice total, shared bill pricing, draft ownership, replacement allocation, approval status, payments, returns, stock usage and the accounting period.';
 
             return $request->expectsJson() ? response()->json(['message' => $message], 409)
                 : back()->withErrors(['reversal' => $message])->with('receipt_retry', ['receipt' => $receipt, 'key' => $payload['reversal_key']]);
@@ -71,7 +82,7 @@ final class TradeFulfilmentDraftController
 
         return $request->expectsJson() ? response()->json(['data' => $result], $result['replayed'] ? 200 : 201, ['Cache-Control' => 'no-store'])
             : back()->with('receipt_review_orders', $result['review_orders'])->with('receipt_status', 'Goods Receipt '.$receipt.' reversed. Stock removed.'.($ids ? ' Supplier bill correction journals #'.implode(', #', $ids) : ' No active posted bill.')
-                .($drafts ? ' Review the receipts, resubmit for independent approval and recalculate the payable for these drafts: '.implode(', ', $drafts) : ''));
+                .($drafts ? (isset($payload['correction']) ? ' Corrected charges saved. Resubmit for independent approval to activate the payable: ' : ' Review the receipts and resubmit these drafts: ').implode(', ', $drafts) : ''));
     }
 
     public function reverseDelivery(Request $request, string $order, string $delivery): JsonResponse|RedirectResponse
@@ -331,7 +342,7 @@ final class TradeFulfilmentDraftController
         }
 
         return response()->view('preview.supplier-bill-review-result', ['state' => $result['state'], 'orderKey' => $order,
-            'billKey' => $bill], 200, ['Cache-Control' => 'no-store']);
+            'billKey' => $bill, 'correctedPayable' => $result['corrected_payable'] ?? null], 200, ['Cache-Control' => 'no-store']);
     }
 
     public function determineSupplierBillPayable(Request $request, string $kind, string $order, string $bill): Response

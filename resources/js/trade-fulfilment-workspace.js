@@ -1,7 +1,7 @@
 // Protected-route UI source. Initialization never sends a request or writes a draft.
 import { renderQuantityDocumentReview } from './quantity-document-review.js';
 import { reviewFulfilmentOrderLines } from './fulfilment-order-reference.js';
-import { editedPayable, replacementPreview, receiptReplacementOptions, isIndependentFulfilmentReviewer, matchesFulfilmentEditAcknowledgement } from './trade-fulfilment-acknowledgement.js';
+import { draftCorrection, editedPayable, replacementPreview, receiptReplacementOptions, isIndependentFulfilmentReviewer, matchesFulfilmentEditAcknowledgement } from './trade-fulfilment-acknowledgement.js';
 
 document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
     const find = (selector) => root.querySelector(selector);
@@ -87,6 +87,17 @@ document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
     const chargeFields = Object.fromEntries(Array.from(editor?.querySelectorAll('[data-charge]') ?? [],
         (input) => [input.dataset.charge, input]));
     let lookup = 0, loadedChoices = null, selectedOption = null;
+    const saveCharges = preview?.querySelector('[data-save-correction]');
+    const confirmation = preview?.querySelector('[data-correction-confirm]');
+    const correctionInputs = preview?.querySelector('[data-correction-inputs]');
+    const chargeValues = () => Object.fromEntries(Object.entries(chargeFields).map(([field, input]) => [field, input.value]));
+    const toggleChargeSaving = () => {
+        if (!saveCharges) return;
+        confirmation.disabled = confirmation.hidden = !saveCharges.checked;
+        correctionInputs.replaceChildren();
+        confirmation.querySelector('[data-correction-error]').textContent = '';
+    };
+    saveCharges?.addEventListener('change', toggleChargeSaving);
     const renderRows = (section, rows) => {
         const body = preview.querySelector(`[data-preview-${section}]`);
         body.replaceChildren();
@@ -118,12 +129,22 @@ document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
             amount.disabled = chargeFields.ait_sign.value === 'none';
             if (amount.disabled) amount.value = '0.00';
         }
-        const fields = Object.fromEntries(Object.entries(chargeFields).map(([field, input]) => [field, input.value]));
-        renderPayable(editedPayable(loadedChoices.original, selectedOption, fields));
+        if (saveCharges) {
+            saveCharges.checked = true;
+            toggleChargeSaving();
+        }
+        renderPayable(editedPayable(loadedChoices.original, selectedOption, chargeValues()));
     });
     const clearPreview = () => {
         preview.hidden = true;
         selectedOption = null;
+        if (saveCharges) {
+            saveCharges.checked = false;
+            confirmation.querySelector('[data-printed-total]').value = '';
+            confirmation.querySelector('[data-total-basis]').selectedIndex = 0;
+            confirmation.querySelector('[data-freight-treatment]').selectedIndex = 0;
+            toggleChargeSaving();
+        }
         setCharges(null);
         preview.querySelector('[data-preview-items]').replaceChildren();
         preview.querySelector('[data-preview-amounts]').replaceChildren();
@@ -189,6 +210,25 @@ document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
         if ((replacement?.value && preview.hidden) || reverseButton.disabled || busy || pending || dirty() || correction.hidden || reverseForm.dataset.receipt !== current?.draft_key) {
             event.preventDefault();
             message('Reload the posted receipt before reversing.');
+            return;
+        }
+        correctionInputs?.replaceChildren();
+        if (!saveCharges?.checked) return;
+        try {
+            if (!selectedOption || replacement.value !== selectedOption.allocation_key) throw new Error('Select the replacement receipt again.');
+            const payload = draftCorrection(loadedChoices.original, selectedOption, chargeValues(),
+                confirmation.querySelector('[data-printed-total]').value, confirmation.querySelector('[data-total-basis]').value,
+                confirmation.querySelector('[data-freight-treatment]').value);
+            for (const [field, value] of Object.entries(payload)) {
+                const input = document.createElement('input');
+                input.type = 'hidden';
+                input.name = `correction[${field}]`;
+                input.value = value;
+                correctionInputs.append(input);
+            }
+        } catch (error) {
+            event.preventDefault();
+            confirmation.querySelector('[data-correction-error]').textContent = error.message;
         }
     });
     const showPostingRecord = (recorded, reversal = null) => {
