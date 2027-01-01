@@ -69,6 +69,25 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
         }
     }
 
+    public function test_replacement_preview_keeps_other_receipts_and_rounds_only_the_bill_total(): void
+    {
+        foreach (['only' => ['100.01', '120.00', '19.99'], 'shared' => ['130.01', '150.01', '20.00']] as $case => $expected) {
+            [$service, $request, $trace] = $this->fulfilmentFixture(TradeOrderKind::Purchase, 'choices_'.$case);
+            $result = $service->receiptReplacements($request, self::ORDER, self::LINE);
+            $original = $result['original'];
+            $choice = $result['options'][0];
+            $this->assertSame($expected, [$original['goods_total_bdt'], $choice->goods_total_bdt, $choice->change_bdt]);
+            $this->assertSame(['100', '0.005'], array_column($original['items'], 'amount_bdt'));
+            $this->assertSame('Paper', $original['items'][0]['name']);
+            $this->assertSame(['code' => 'P2', 'name' => 'Ink', 'unit' => 'bottle', 'quantity' => '3',
+                'unit_price_bdt' => '40.00', 'amount_bdt' => '120'], $choice->items[0]);
+            $this->assertSame([], $trace->writes);
+        }
+        [$service, $request, $trace] = $this->fulfilmentFixture(TradeOrderKind::Purchase, 'choices_changed');
+        $this->expectException(RuntimeException::class);
+        $service->receiptReplacements($request, self::ORDER, self::LINE);
+    }
+
     public function test_bill_selection_prices_only_reviewed_allocations_and_withholds_partial_subtotals(): void
     {
         foreach (['browse', 'review', 'two_halves', 'half_paisa', 'below_half', 'unpriced', 'unavailable'] as $case) {
@@ -1637,7 +1656,22 @@ class TradeOrderPersistenceBoundaryTest extends TestCase
                     return $mode === 'choices_empty' ? [] : [(object) ['receipt_key' => self::SECOND_RECEIPT, 'allocation_key' => self::SECOND_LINE, 'amount_bdt' => '120.00', 'received_at' => '2026-12-25 10:00:00']];
                 }
                 if (str_contains($sql, 'from "supplier_bill_draft_receipts"')) {
-                    return $mode === 'choices_shared' ? [(object) ['receipt_key' => self::SECOND_RECEIPT]] : [];
+                    $this->assertStringContainsString('SUM(item.quantity * item.unit_price_bdt)', $sql);
+                    $old = (object) ['receipt_key' => self::LINE, 'allocation_key' => self::ORDER, 'amount_bdt' => '100.005'];
+
+                    return $mode === 'choices_shared' ? [$old, (object) ['receipt_key' => self::BILL, 'allocation_key' => self::LINE, 'amount_bdt' => '30.005']] : [$old];
+                }
+                if (str_contains($sql, 'from "supplier_bill_allocation_lines" as "item"')) {
+                    $this->assertSame([self::ORDER, self::SECOND_LINE], $bindings);
+                    $this->assertStringContainsString('join "products" as "product"', $sql);
+                    $old = ['receipt_key' => self::LINE, 'allocation_key' => self::ORDER, 'code' => 'P1', 'name' => 'Paper', 'unit' => 'pack'];
+
+                    return [
+                        (object) ($old + ['quantity' => '2.000000', 'unit_price_bdt' => '50.00']),
+                        (object) ($old + ['quantity' => '0.5', 'unit_price_bdt' => '0.01']),
+                        (object) ['receipt_key' => self::SECOND_RECEIPT, 'allocation_key' => self::SECOND_LINE,
+                            'code' => 'P2', 'name' => 'Ink', 'unit' => 'bottle', 'quantity' => '3', 'unit_price_bdt' => $mode === 'choices_changed' ? '41.00' : '40.00'],
+                    ];
                 }
             }
             if (str_starts_with($mode, 'bill_selection_') && str_contains($sql, 'from "supplier_bill_allocations" as "a"')) {

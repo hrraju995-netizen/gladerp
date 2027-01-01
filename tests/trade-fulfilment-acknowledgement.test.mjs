@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { receiptReplacementOptions, isIndependentFulfilmentReviewer, matchesFulfilmentEditAcknowledgement as matches } from '../resources/js/trade-fulfilment-acknowledgement.js';
+import { replacementPreview, receiptReplacementOptions, isIndependentFulfilmentReviewer, matchesFulfilmentEditAcknowledgement as matches } from '../resources/js/trade-fulfilment-acknowledgement.js';
 
 // Pure synthetic response checks. No browser, server, environment file, PDO or database.
 const lineKey = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -18,6 +18,30 @@ test('receipt choices submit the allocation behind each receipt and reject stale
         [{ ...option, allocation_key: 'invalid' }]]) {
         assert.throws(() => receiptReplacementOptions({ ...result, options }, lineKey));
     }
+});
+
+test('preview compares only the selected allocation, keeps exact prices and clears on deselection', () => {
+    const allocation = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const other = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const item = { name: 'Paper', code: 'P1', quantity: '0.5', unit: 'pack', unit_price_bdt: '0.01', amount_bdt: '0.005' };
+    const result = { receipt_key: lineKey, eligible: true,
+        original: { bill_key: other, amount_bdt: '0.005', goods_total_bdt: '9007199254740993.01', items: [item] },
+        options: [
+            { allocation_key: other, receipt_key: secondKey, amount_bdt: '5.00', goods_total_bdt: '9007199254740998.00',
+                change_bdt: '4.99', items: [{ ...item, name: 'Ink', quantity: '1', unit_price_bdt: '5.00', amount_bdt: '5' }] },
+            { allocation_key: allocation, receipt_key: secondKey, amount_bdt: '0.001', goods_total_bdt: '9007199254740993.00',
+                change_bdt: '-0.01', items: [{ ...item, quantity: '0.1', amount_bdt: '0.001' }] },
+        ] };
+    const comparison = replacementPreview(result, lineKey, allocation);
+    assert.deepEqual(comparison.rows[0], ['Current', 'Paper (P1)', '0.5 pack', '0.01', '0.005']);
+    assert.deepEqual(comparison.rows[1], ['Replacement', 'Paper (P1)', '0.1 pack', '0.01', '0.001']);
+    assert.match(comparison.totals, /9007199254740993\.01 → After 9007199254740993\.00 · Change -0\.01/);
+    assert.match(replacementPreview(result, lineKey, other).totals, /Change \+4\.99/);
+    assert.equal(replacementPreview(result, lineKey, ''), null);
+    assert.throws(() => replacementPreview(result, secondKey, allocation));
+    assert.throws(() => replacementPreview(result, lineKey, lineKey));
+    result.original.items = [];
+    assert.throws(() => replacementPreview(result, lineKey, allocation));
 });
 
 const original = (kind = 'purchase') => ({

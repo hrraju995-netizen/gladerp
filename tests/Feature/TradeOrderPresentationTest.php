@@ -257,6 +257,9 @@ class TradeOrderPresentationTest extends TestCase
         $this->assertStringContainsString('<select name="replacement_allocation_key"', $receiptHtml);
         $this->assertStringNotContainsString('<input name="replacement_allocation_key"', $receiptHtml);
         $this->assertStringContainsString('data-refresh-replacements', $receiptHtml);
+        $this->assertStringContainsString('data-replacement-preview hidden', $receiptHtml);
+        $this->assertStringContainsString('data-preview-items', $receiptHtml);
+        $this->assertStringContainsString('data-preview-totals', $receiptHtml);
         $this->assertStringContainsString('Resubmit the corrected draft for independent approval', $receiptHtml);
         $this->assertStringContainsString(route('purchase.receipts.reverse', [$orderKey, '__receipt__'], false), $receiptHtml);
         $this->assertStringContainsString('name="reversal_key"', $receiptHtml);

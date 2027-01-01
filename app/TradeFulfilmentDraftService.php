@@ -504,7 +504,7 @@ final class TradeFulfilmentDraftService
                     ->orWhere(fn ($same) => $same->where('used.bill_key', $bill)->whereColumn('used.receipt_key', 'a.receipt_key'))));
     }
 
-    /** @return array{receipt_key:string,eligible:bool,required:bool,options:list<object>} */
+    /** @return array{receipt_key:string,eligible:bool,required:bool,options:list<object>,original?:array<string,mixed>} */
     public function receiptReplacements(Request $request, string $orderKey, string $receipt): array
     {
         return $this->withLockedOrder($request, TradeOrderKind::Purchase, $orderKey, 'allocate_bill',
@@ -522,15 +522,71 @@ final class TradeFulfilmentDraftService
                     || (int) $link->supplier_id !== $order->partyId || (int) $link->warehouse_id !== $order->warehouseId) {
                     return ['receipt_key' => $receipt, 'eligible' => false, 'required' => false, 'options' => []];
                 }
-                $other = $this->connection->table('supplier_bill_draft_receipts')->useWritePdo()
-                    ->where('bill_key', $link->bill_key)->where('receipt_key', '<>', $receipt)->first(['receipt_key']);
+                $allocations = $this->connection->table('supplier_bill_draft_receipts as a')->useWritePdo()
+                    ->where('a.bill_key', $link->bill_key)->select('a.receipt_key', 'a.allocation_key')
+                    ->selectSub($this->allocationAmountQuery(), 'amount_bdt')->get();
                 $options = $this->replacementAllocations($order, $actor, $receipt, $link->bill_key)
                     ->select('a.allocation_key', 'a.receipt_key', 'p.recorded_at as received_at')
                     ->selectSub($this->allocationAmountQuery(), 'amount_bdt')
                     ->orderByDesc('p.recorded_at')->orderBy('a.allocation_key')->get();
 
-                return ['receipt_key' => $receipt, 'eligible' => true, 'required' => $other === null, 'options' => $options->all()];
+                $result = ['receipt_key' => $receipt, 'eligible' => true, 'required' => $allocations->count() === 1, 'options' => $options->all()];
+                if ($options->isEmpty()) {
+                    return $result;
+                }
+                $original = $allocations->firstWhere('receipt_key', $receipt);
+                $before = SupplierBillPayable::subtotalFromUnroundedAmounts($allocations->pluck('amount_bdt'));
+                if (! $original || $before['goods_subtotal_bdt'] === null) {
+                    throw new DomainException('Incomplete bill for comparison.');
+                }
+                $retained = BigDecimal::of($before['unrounded_subtotal_bdt'])->minus($original->amount_bdt);
+                $items = $this->replacementItems([$original, ...$options]);
+                $result['original'] = ['bill_key' => $link->bill_key, 'items' => $items[$original->allocation_key],
+                    'amount_bdt' => $original->amount_bdt, 'goods_total_bdt' => $before['goods_subtotal_bdt']];
+                foreach ($options as $option) {
+                    $option->items = $items[$option->allocation_key];
+                    $after = SupplierBillPayable::subtotalFromUnroundedAmounts([(string) $retained->plus($option->amount_bdt)]);
+                    $option->goods_total_bdt = $after['goods_subtotal_bdt'];
+                    $option->change_bdt = (string) BigDecimal::of($option->goods_total_bdt)->minus($before['goods_subtotal_bdt']);
+                }
+
+                return $result;
             }, 'Receipt replacements are unavailable.');
+    }
+
+    /**
+     * @param  list<object>  $allocations
+     * @return array<string,list<array<string,string>>>
+     */
+    private function replacementItems(array $allocations): array
+    {
+        $rows = $this->connection->table('supplier_bill_allocation_lines as item')->useWritePdo()
+            ->join('trade_fulfilment_draft_lines as source', function ($join): void {
+                $join->on('source.draft_key', '=', 'item.receipt_key')->on('source.order_line_key', '=', 'item.order_line_key');
+            })
+            ->join('products as product', 'product.id', '=', 'source.product_id')
+            ->whereIn('item.allocation_key', array_column($allocations, 'allocation_key'))
+            ->orderBy('item.allocation_key')->orderBy('source.position')
+            ->get(['item.allocation_key', 'item.receipt_key', 'product.code', 'product.name', 'product.unit', 'item.quantity', 'item.unit_price_bdt'])
+            ->groupBy('allocation_key');
+        $items = [];
+        foreach ($allocations as $allocation) {
+            $total = BigDecimal::zero();
+            foreach ($rows->get($allocation->allocation_key, []) as $row) {
+                if ($row->receipt_key !== $allocation->receipt_key || $row->unit_price_bdt === null) {
+                    throw new DomainException('Receipt comparison changed.');
+                }
+                $amount = BigDecimal::of($row->quantity)->multipliedBy($row->unit_price_bdt);
+                $total = $total->plus($amount);
+                $items[$allocation->allocation_key][] = ['code' => $row->code, 'name' => $row->name, 'unit' => $row->unit,
+                    'quantity' => $row->quantity, 'unit_price_bdt' => $row->unit_price_bdt, 'amount_bdt' => (string) $amount->strippedOfTrailingZeros()];
+            }
+            if (! $total->isEqualTo($allocation->amount_bdt)) {
+                throw new DomainException('Receipt comparison totals changed.');
+            }
+        }
+
+        return $items;
     }
 
     private function allocationAmountQuery(): Builder

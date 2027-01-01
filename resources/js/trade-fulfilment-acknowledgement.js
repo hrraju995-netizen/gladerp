@@ -21,6 +21,36 @@ export function receiptReplacementOptions(result, receipt) {
     });
 }
 
+export function replacementPreview(result, receipt, allocation) {
+    if (!allocation) return null;
+    if (!key(receipt) || result?.receipt_key !== receipt || result.eligible !== true || !key(allocation)) {
+        throw new Error('Stale receipt selection');
+    }
+    const before = result.original;
+    const after = result.options.find((option) => option.allocation_key === allocation);
+    const decimal = (value) => typeof value === 'string' && /^\d+(\.\d+)?$/.test(value);
+    if (!key(before?.bill_key) || !key(after?.receipt_key) || after.receipt_key === receipt
+        || typeof after.change_bdt !== 'string' || !/^-?\d+\.\d{2}$/.test(after.change_bdt)) throw new Error('Invalid comparison');
+    const rows = [];
+    for (const [label, part] of [['Current', before], ['Replacement', after]]) {
+        if (!decimal(part.amount_bdt) || !decimal(part.goods_total_bdt) || !Array.isArray(part.items) || !part.items.length) {
+            throw new Error('Incomplete receipt totals');
+        }
+        for (const item of part.items) {
+            if (![item.code, item.name, item.unit].every((text) => typeof text === 'string' && text.trim())
+                || ![item.quantity, item.unit_price_bdt, item.amount_bdt].every(decimal)) throw new Error('Invalid receipt item');
+            rows.push([label, `${item.name} (${item.code})`, `${item.quantity} ${item.unit}`, item.unit_price_bdt, item.amount_bdt]);
+        }
+    }
+    const change = after.change_bdt.startsWith('-') || after.change_bdt === '0.00' ? after.change_bdt : '+' + after.change_bdt;
+    return {
+        rows,
+        bill: `Bill ${before.bill_key} · Current receipt ${receipt} · Replacement ${after.receipt_key}`,
+        receipts: `Allocated amount (BDT) · Current ${before.amount_bdt} → Replacement ${after.amount_bdt}`,
+        totals: `Bill goods total (BDT) · Before ${before.goods_total_bdt} → After ${after.goods_total_bdt} · Change ${change}`,
+    };
+}
+
 export const isIndependentFulfilmentReviewer = (reviewerId, document) => {
     if (!identity(reviewerId) || document?.state !== 'submitted') return false;
     return [document.creator_id, document.last_editor_id, document.submitted_by]

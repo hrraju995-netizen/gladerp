@@ -1,7 +1,7 @@
 // Protected-route UI source. Initialization never sends a request or writes a draft.
 import { renderQuantityDocumentReview } from './quantity-document-review.js';
 import { reviewFulfilmentOrderLines } from './fulfilment-order-reference.js';
-import { receiptReplacementOptions, isIndependentFulfilmentReviewer, matchesFulfilmentEditAcknowledgement } from './trade-fulfilment-acknowledgement.js';
+import { replacementPreview, receiptReplacementOptions, isIndependentFulfilmentReviewer, matchesFulfilmentEditAcknowledgement } from './trade-fulfilment-acknowledgement.js';
 
 document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
     const find = (selector) => root.querySelector(selector);
@@ -82,11 +82,38 @@ document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
     const replacement = picker?.querySelector('select');
     const refreshReplacements = picker?.querySelector('[data-refresh-replacements]');
     const reverseButton = reverseForm?.querySelector('button[type="submit"]');
-    let lookup = 0;
+    const preview = picker?.querySelector('[data-replacement-preview]');
+    let lookup = 0, loadedChoices = null;
+    const clearPreview = () => {
+        preview.hidden = true;
+        preview.querySelector('[data-preview-items]').replaceChildren();
+        for (const field of ['bill', 'receipts', 'totals']) preview.querySelector(`[data-preview-${field}]`).textContent = '';
+    };
+    replacement?.addEventListener('change', () => {
+        clearPreview();
+        if (!loadedChoices) return;
+        try {
+            const comparison = replacementPreview(loadedChoices, reverseForm.dataset.receipt, replacement.value);
+            if (!comparison) return;
+            const body = preview.querySelector('[data-preview-items]');
+            for (const values of comparison.rows) {
+                const row = body.insertRow();
+                for (const value of values) row.insertCell().textContent = value;
+            }
+            for (const field of ['bill', 'receipts', 'totals']) preview.querySelector(`[data-preview-${field}]`).textContent = comparison[field];
+            preview.hidden = false;
+        } catch {
+            loadedChoices = null;
+            replacement.disabled = reverseButton.disabled = true;
+            picker.querySelector('[data-replacement-status]').textContent = 'Comparison unavailable. Refresh receipts before continuing.';
+        }
+    });
     const loadReplacements = async () => {
         const receipt = reverseForm.dataset.receipt;
         if (!picker || !correction.open || correction.hidden || !validKey(receipt)) return;
         const sequence = ++lookup;
+        loadedChoices = null;
+        clearPreview();
         const notice = picker.querySelector('[data-replacement-status]');
         picker.hidden = false;
         refreshReplacements.disabled = replacement.disabled = reverseButton.disabled = true;
@@ -96,6 +123,7 @@ document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
             const result = await request(`${base}/${receipt}/replacements`, 'GET');
             if (sequence !== lookup) return;
             const options = receiptReplacementOptions(result, receipt);
+            loadedChoices = result;
             picker.hidden = !result.eligible;
             replacement.required = result.required;
             replacement.disabled = !options.length;
@@ -116,7 +144,7 @@ document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
     correction?.addEventListener('toggle', loadReplacements);
     refreshReplacements?.addEventListener('click', loadReplacements);
     reverseForm?.addEventListener('submit', (event) => {
-        if (reverseButton.disabled || busy || pending || dirty() || correction.hidden || reverseForm.dataset.receipt !== current?.draft_key) {
+        if ((replacement?.value && preview.hidden) || reverseButton.disabled || busy || pending || dirty() || correction.hidden || reverseForm.dataset.receipt !== current?.draft_key) {
             event.preventDefault();
             message('Reload the posted receipt before reversing.');
         }
@@ -128,6 +156,8 @@ document.querySelectorAll('[data-fulfilment-workspace]').forEach((root) => {
             reverseForm.reset();
             if (picker) {
                 ++lookup;
+                loadedChoices = null;
+                clearPreview();
                 picker.hidden = replacement.disabled = reverseButton.disabled = true;
                 replacement.replaceChildren();
             }

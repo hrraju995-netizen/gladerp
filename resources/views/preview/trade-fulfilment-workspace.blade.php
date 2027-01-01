@@ -103,6 +103,20 @@
                                         </label>
                                         <p role="status" data-replacement-status></p>
                                         <button type="button" data-refresh-replacements>Refresh receipts</button>
+                                        <section data-replacement-preview hidden aria-live="polite">
+                                            <h3>Supplier Bill preview</h3>
+                                            <p data-preview-bill></p>
+                                            <div class="catalog-table-scroll" role="region" aria-label="Receipt comparison" tabindex="0">
+                                                <table>
+                                                    <caption>Current and replacement allocations (BDT)</caption>
+                                                    <thead><tr><th scope="col">Receipt</th><th scope="col">Product</th><th scope="col">Billed quantity</th><th scope="col">Unit price</th><th scope="col">Line amount</th></tr></thead>
+                                                    <tbody data-preview-items></tbody>
+                                                </table>
+                                            </div>
+                                            <p data-preview-receipts></p>
+                                            <p><strong data-preview-totals></strong></p>
+                                            <p>Goods totals include the other receipts on this bill. Discounts, taxes and charges will be recalculated after approval. This preview does not change stock or post a bill.</p>
+                                        </section>
                                     </div>
                                 @endif
                                 <label>Reason for reversal <input name="reason" required maxlength="1000"></label>
